@@ -1,7 +1,7 @@
 /* Feed – Tages-Übersicht (PWA). Reines ES-Modul ohne Build-Schritt.
    Daten: Firebase-Projekt daily-companion-24975 (gleiches wie Daily Companion, QuickVocab, EnyaqStrom), Dokument feed/<uid>
    { train: {0..6: Text}, az: {day, start, wk}, updatedAt }. Lokal zusätzlich localStorage 'feed.v1' (sofort sichtbar, offline). */
-const APP_V = '9';
+const APP_V = '10';
 let fb = null, user = null;   // fb = { auth, db, fs: Firestore-Funktionen, au: Auth-Funktionen }
 
 async function fbInit() {
@@ -529,7 +529,8 @@ document.addEventListener('click',e=>{
     if(a==='next'&&n)go(q.rnd&&n>1?(i+1+Math.floor(Math.random()*(n-1)))%n:(i+1)%n);
     if(a==='prev'&&n)go((i-1+n)%n);
     if(a==='sol'&&n){q.sol=!q.sol;if(q.sol)qvLog('auf',list[i])}
-    if(a==='rnd')q.rnd=true;if(a==='lst')q.rnd=false;
+    if(a==='rnd'){q.rnd=true;if(n>1)go((i+1+Math.floor(Math.random()*(n-1)))%n)}   // Würfel: Zufallsmodus + sofort ein zufälliges Wort
+    if(a==='lst'){if(!q.rnd&&n)go(0);q.rnd=false}   // Liste: in den Listenmodus; ist er schon aktiv, zurück zum Anfang (neueste)
     if(a==='owl'){qvOwl(list[i]);return}
     if(a==='src'){const k=QV_SRC.findIndex(s=>s.k===q.src);q.src=QV_SRC[(k+1)%QV_SRC.length].k;q.sol=false}}
   else if(t.id==='setBtn'){openSet();return}
