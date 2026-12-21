@@ -1,7 +1,7 @@
 /* Feed – Tages-Übersicht (PWA). Reines ES-Modul ohne Build-Schritt.
    Daten: Firebase-Projekt daily-companion-24975 (gleiches wie Daily Companion, QuickVocab, EnyaqStrom), Dokument feed/<uid>
    { train: {0..6: Text}, az: {day, start, wk}, updatedAt }. Lokal zusätzlich localStorage 'feed.v1' (sofort sichtbar, offline). */
-const APP_V = '10';
+const APP_V = '11';
 let fb = null, user = null;   // fb = { auth, db, fs: Firestore-Funktionen, au: Auth-Funktionen }
 
 async function fbInit() {
@@ -72,10 +72,12 @@ document.addEventListener('click', async e => {
 const $=id=>document.getElementById(id);
 const DAYS=['So','Mo','Di','Mi','Do','Fr','Sa'],DAYL=['Sonntag','Montag','Dienstag','Mittwoch','Donnerstag','Freitag','Samstag'];
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const DEF={p:null,az:{day:'',start:'',wk:35},train:{},qv:{src:'neu',cur:{},sol:false,rnd:false}};
+const DEF={p:null,az:{day:'',start:'',wk:35},train:{},qv:{lang:'Spanisch',list:{},cur:{},sol:false,rnd:false}};
 let S;
 try{S=Object.assign(structuredClone(DEF),JSON.parse(localStorage.getItem('feed.v1')||'{}'))}catch(e){S=structuredClone(DEF)}
 if(!S.qv||!S.qv.cur)S.qv=structuredClone(DEF.qv); delete S.en;   // alte Beispiel-Fassung (lang/i, Häkchen Englisch)
+if(S.qv.src){const m={neu:['Spanisch','Wortschatz Hendrik'],esS:['Spanisch','Schwierige Vokabel'],enS:['Englisch','Schwierige Vokabel']}[S.qv.src]||['Spanisch','Wortschatz Hendrik'];S.qv.lang=m[0];S.qv.list={[m[0]]:m[1]};S.qv.cur={};delete S.qv.src}   // v6–v10: feste Quellen
+S.qv.list=S.qv.list||{};
 const save=()=>{try{localStorage.setItem('feed.v1',JSON.stringify(S))}catch(e){}};
 const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
 const azStart=()=>S.az.day===today()?S.az.start:'';
@@ -169,10 +171,30 @@ function calDay(off) {
 /* ---------- QuickVocab (Etappe 4) – gleiche Firestore-Sammlungen wie QuickVocab (Projekt daily-companion-24975) ----------
    vokabelpool (status 'aktiv' = vorne in „Wortschatz Hendrik“, Reihenfolge wie poolBlockOrdnen in QuickVocab),
    schwierigeVokabeln {sprache, fremdsprache, deutsch, liste}, lernstatistik/<JJJJ-MM-TT> (Zähler per increment, wie statSpeichern). */
-const QV_SRC = [
-  { k: 'neu', sprache: 'Spanisch', liste: 'Wortschatz Hendrik', lbl: 'ES · Wortschatz Hendrik' },
-  { k: 'esS', sprache: 'Spanisch', liste: 'Schwierige Vokabel', lbl: 'ES · ⚡ Schwierige' },
-  { k: 'enS', sprache: 'Englisch', liste: 'Schwierige Vokabel', lbl: 'EN · ⚡ Schwierige' }];
+/* Feste Listen (stehen in QuickVocab im HTML) kommen über /api/qv dieses Projekts: Liste der Listen + je Liste die Vokabeln.
+   Pille = Sprache wechseln (ES ↔ EN), lange drücken = Auswahl von Sprache und Liste (Dialog #qvPick). Schwierige Vokabeln = Firestore. */
+const QV_KURZ = { Spanisch: 'ES', Englisch: 'EN', Französisch: 'FR', Italienisch: 'IT', Holländisch: 'NL' };
+const QV_START = { Spanisch: 'Wortschatz Hendrik', Englisch: 'Spezialwortschatz' };   // wie SPRACH_INFO.start in QuickVocab
+const QV_HARD = 'Schwierige Vokabel', QV_HENDRIK = 'Wortschatz Hendrik';
+L.qvL = {}; L.qvLangs = null;
+try { const c = JSON.parse(localStorage.getItem('feed.qvlist') || 'null'); if (c && c.k && c.vok) L.qvL[c.k] = c.vok; } catch (e) { }
+try { L.qvLangs = JSON.parse(localStorage.getItem('feed.qvidx') || 'null'); } catch (e) { }
+const qvPend = {};
+async function qvLoadList(lang, name) {
+  const k = lang + '|' + name; if (qvPend[k]) return; qvPend[k] = 1;
+  try {
+    const r = await fetch('/api/qv?lang=' + encodeURIComponent(lang) + '&list=' + encodeURIComponent(name));
+    const j = await r.json();
+    if (r.ok) { L.qvL[k] = j.vok; try { localStorage.setItem('feed.qvlist', JSON.stringify({ k, vok: j.vok })); } catch (e) { } }
+    else L.qvL[k] = { err: j.error || r.status };
+  } catch (e) { if (!L.qvL[k]) L.qvL[k] = { err: 'offline' }; }
+  setTimeout(() => delete qvPend[k], L.qvL[k]?.err ? 30e3 : 0);
+  rerender();
+}
+async function qvLoadIdx() {
+  try { const r = await fetch('/api/qv'); const j = await r.json(); if (r.ok) { L.qvLangs = j.langs; localStorage.setItem('feed.qvidx', JSON.stringify(j.langs)); } } catch (e) { }
+  const d = document.getElementById('qvPick'); if (d && d.open) qvPickRender();
+}
 let qvStatDay = '', qvStatUnsub = null;
 function qvStart() {
   const { fs, db } = fb;
@@ -200,12 +222,53 @@ function qvOrder(docs) {
   b.filter(v => v.eig).forEach(v => g.push({ items: [v], ende: v.z, eig: true }));
   return g.sort((x, y) => y.ende - x.ende).flatMap(x => x.items);
 }
-const qvSrc = () => QV_SRC.find(s => s.k === S.qv.src) || QV_SRC[0];
-function qvList(s = qvSrc()) {
-  if (s.k === 'neu') return L.qvPool;
-  return L.qvHard && L.qvHard.filter(v => v.sprache === s.sprache);
+function qvSrc() {
+  const lang = S.qv.lang || 'Spanisch', liste = S.qv.list[lang] || QV_START[lang] || QV_HARD;
+  return { sprache: lang, liste, k: lang + '|' + liste, hard: liste === QV_HARD, lbl: (QV_KURZ[lang] || lang.slice(0, 2).toUpperCase()) + ' · ' + (liste === QV_HARD ? '⚡ Schwierige' : liste) };
 }
-function qvIdx(list) { const w = S.qv.cur[S.qv.src]; const i = list.findIndex(v => v.fremdsprache === w); return i < 0 ? 0 : i; }
+/** aktuelle Liste als [{fremdsprache, deutsch, beispiel}] oder null (lädt) bzw. {err} */
+function qvList(s = qvSrc()) {
+  if (s.hard) return L.qvHard && L.qvHard.filter(v => v.sprache === s.sprache);
+  const f = L.qvL[s.k];
+  if (!f || f.err) { qvLoadList(s.sprache, s.liste); if (f?.err) return f; if (!f) return null; }
+  const fest = f.map(([fremdsprache, deutsch]) => ({ fremdsprache, deutsch, beispiel: '' }));
+  if (s.k !== 'Spanisch|' + QV_HENDRIK) return fest;
+  if (!L.qvPool) return null;
+  const im = new Set(fest.map(v => v.fremdsprache));   // wie ladeAktivePoolVokabeln: Pool-Block vorne, ohne Wörter, die schon fest drinstehen
+  return [...L.qvPool.filter(v => !im.has(v.fremdsprache)), ...fest];
+}
+function qvIdx(list) { const w = S.qv.cur[qvSrc().k]; const i = list.findIndex(v => v.fremdsprache === w); return i < 0 ? 0 : i; }
+/* Auswahl-Dialog (lange auf die Pille drücken) */
+let qvPickLang = null;
+function qvPickOpen() {
+  let d = document.getElementById('qvPick');
+  if (!d) { d = document.createElement('dialog'); d.id = 'qvPick'; d.className = 'qvp'; document.body.appendChild(d);
+    d.addEventListener('click', e => { if (e.target === d) d.close(); }); }
+  qvPickLang = S.qv.lang; qvPickRender(); d.showModal(); qvLoadIdx();
+}
+function qvPickRender() {
+  const d = document.getElementById('qvPick'); if (!d) return;
+  const langs = L.qvLangs ? Object.keys(L.qvLangs) : Object.keys(QV_KURZ), cur = qvSrc(), ls = (L.qvLangs || {})[qvPickLang] || [];
+  const hn = (L.qvHard || []).filter(v => v.sprache === qvPickLang).length;
+  const row = (name, n, extra = '') => `<button type="button" class="qvp-r" data-qvpick="${esc(name)}" aria-pressed="${cur.sprache === qvPickLang && cur.liste === name}"><span>${extra}${esc(name)}</span><small>${n ?? ''}</small></button>`;
+  d.innerHTML = `<div class="qvp-h"><b>Liste wählen</b><button type="button" data-qvpclose aria-label="Schließen">✕</button></div>
+<div class="qvp-l">${langs.map(l => `<button type="button" data-qvplang="${esc(l)}" aria-pressed="${l === qvPickLang}">${esc(QV_KURZ[l] || l)}</button>`).join('')}</div>
+<div class="qvp-list">${row(QV_HARD, hn, '⚡ ')}${L.qvLangs ? ls.map(l => row(l.name, l.n)).join('') : '<p style="color:#CFC6EE;font-size:14px;margin:12px 4px">Listen werden geladen …</p>'}</div>`;
+}
+/* lange drücken auf die Pille */
+{ let tm = 0, long = false;
+  document.addEventListener('pointerdown', e => { const b = e.target.closest('[data-qv="src"]'); if (!b) return; long = false; clearTimeout(tm); tm = setTimeout(() => { long = true; navigator.vibrate && navigator.vibrate(15); qvPickOpen(); }, 480); });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(t => document.addEventListener(t, () => clearTimeout(tm)));
+  document.addEventListener('contextmenu', e => { if (e.target.closest('[data-qv="src"]')) e.preventDefault(); });
+  document.addEventListener('click', e => { if (long && e.target.closest('[data-qv="src"]')) { e.stopImmediatePropagation(); e.preventDefault(); long = false; } }, true);
+  document.addEventListener('click', e => {
+    const t = e.target.closest('[data-qvplang],[data-qvpick],[data-qvpclose]'); if (!t) return;
+    const d = document.getElementById('qvPick');
+    if (t.dataset.qvplang) { qvPickLang = t.dataset.qvplang; qvPickRender(); return; }
+    if (t.dataset.qvpick) { S.qv.lang = qvPickLang; S.qv.list[qvPickLang] = t.dataset.qvpick; S.qv.sol = false; save(); render(); }
+    d && d.close();
+  });
+}
 /* Lernstatistik: Puffer feed.qvstat je Tag, wie QuickVocab (Pausen > 120 s zählen nicht), Hochladen alle 20 Karten + beim Verlassen */
 const qvBuf = () => { try { return JSON.parse(localStorage.getItem('feed.qvstat') || '{}') || {}; } catch (e) { return {}; } };
 const qvBufSet = p => { try { localStorage.setItem('feed.qvstat', JSON.stringify(p)); } catch (e) { } };
@@ -261,8 +324,9 @@ function qvToday(sprache) {
 }
 async function qvOwl(v) {
   if (!fb || !user || !v) return;
-  if ((L.qvHard || []).some(h => h.sprache === 'Spanisch' && h.fremdsprache === v.fremdsprache)) { setStatus('Steht schon bei den schwierigen Vokabeln'); setTimeout(() => setStatus(''), 3000); return; }
-  try { await fb.fs.addDoc(fb.fs.collection(fb.db, 'schwierigeVokabeln'), { sprache: 'Spanisch', fremdsprache: v.fremdsprache, deutsch: v.deutsch, liste: 'Schwierige Vokabel' });
+  const sp = qvSrc().sprache;
+  if ((L.qvHard || []).some(h => h.sprache === sp && h.fremdsprache === v.fremdsprache)) { setStatus('Steht schon bei den schwierigen Vokabeln'); setTimeout(() => setStatus(''), 3000); return; }
+  try { await fb.fs.addDoc(fb.fs.collection(fb.db, 'schwierigeVokabeln'), { sprache: sp, fremdsprache: v.fremdsprache, deutsch: v.deutsch, liste: QV_HARD });
     setStatus('🦉 ' + v.fremdsprache + ' gemerkt'); setTimeout(() => setStatus(''), 3000); }
   catch (e) { setStatus('QuickVok: ' + (e.code || e.message)); }
 }
@@ -479,19 +543,19 @@ function qvCard(p){
   const n=qvToday(), head=`<div class="ch"><b>QuickVocab</b><span>${user&&L.qvStat?(n?`heute ${n} Karten`:sub):sub}</span></div>`;
   let body;
   if(!user) body=`<div class="qvc"><div class="w" style="margin-top:8px;font-weight:500;font-size:15px;color:#CFC6EE">Anmelden (oben rechts), dann kommen hier deine Vokabeln aus QuickVocab.</div></div>`;
-  else if(!list) body=`<div class="qvc"><div class="w" style="margin-top:8px;font-weight:500;font-size:15px;color:#BDBDBD">lädt …</div></div>`;
+  else if(!list||list.err) body=`<div class="qvc"><button class="pill" data-qv="src" title="Tippen: Sprache · lange drücken: Liste wählen">${esc(s.lbl)}</button><div class="w" style="font-weight:500;font-size:15px;color:#BDBDBD">${list?.err?'Liste nicht erreichbar ('+esc(list.err)+')':'lädt …'}</div><div class="ans hid"></div></div>`;
   else{
     const i=qvIdx(list),v=list[i],nn=list.length;
-    body=`<div class="qvc"><button class="pill" data-qv="src" title="Liste wechseln">${s.lbl}</button>
+    body=`<div class="qvc"><button class="pill" data-qv="src" title="Tippen: Sprache · lange drücken: Liste wählen">${esc(s.lbl)}</button>
 ${v?`<div class="w">${esc(v.deutsch)}</div><div class="ans${q.sol?'':' hid'}" aria-hidden="${!q.sol}"><div class="s">${esc(v.fremdsprache)}</div>${v.beispiel?`<div class="ex">💬 ${esc(v.beispiel)}</div>`:''}</div>`
    :`<div class="w" style="font-weight:500;font-size:15px;color:#BDBDBD">${L.qvErr==='permission-denied'?'Keine Berechtigung für QuickVocab-Daten':'Keine Vokabeln in dieser Liste'}</div>`}
-<div class="qvb"><button data-qv="rnd" aria-pressed="${q.rnd}" aria-label="Zufall">🎲</button><button data-qv="lst" aria-pressed="${!q.rnd}" aria-label="Liste">📋</button>${s.k==='neu'&&v&&q.sol?`<button data-qv="owl" aria-label="Als schwierig merken">🦉</button>`:''}<span>${nn?`${i+1} / ${nn}`:''}</span><span style="flex:1"></span>
+<div class="qvb"><button data-qv="rnd" aria-pressed="${q.rnd}" aria-label="Zufall">🎲</button><button data-qv="lst" aria-pressed="${!q.rnd}" aria-label="Liste">📋</button>${!s.hard&&v&&q.sol?`<button data-qv="owl" aria-label="Als schwierig merken">🦉</button>`:''}<span>${nn?`${i+1} / ${nn}`:''}</span><span style="flex:1"></span>
 <button data-qv="prev" aria-label="Zurück" ${nn?'':'disabled'}>&lt;</button><button data-qv="sol" aria-label="Lösung zeigen" ${v?'':'disabled'}>L</button><button data-qv="next" aria-label="Weiter" ${nn?'':'disabled'}>&gt;</button></div></div>`;
   }
   const en=qvToday('Englisch');
   const extra=p==='e'&&user&&L.qvStat?`<a class="chk" href="${QV_URL}" style="background:#2E2648;border-radius:14px;padding:12px 14px;margin-top:10px;text-decoration:none;color:inherit"><span style="width:20px;text-align:center">${en?'✓':'○'}</span><span style="flex:1">Englisch · Spezialwortschatz</span><small style="color:${en?'#86EFAC':'#FDBA74'}">${en?en+' Karten heute':'heute offen'}</small></a>`:'';
   return `<section class="c qv" aria-label="QuickVocab">${head}${body}
-<div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px"><small style="font-size:12px">${user&&list?(s.k==='neu'?'Neueste zuerst · wie in QuickVocab':'Deine ⚡-Liste aus QuickVocab'):''}</small><a href="${QV_URL}" style="font-size:12px;color:#C4B5FD">QuickVocab öffnen ›</a></div>${extra}</section>`;
+<div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px"><small style="font-size:12px">${user&&list?(s.hard?'Deine ⚡-Liste aus QuickVocab':s.k==='Spanisch|'+QV_HENDRIK?'Neueste zuerst · lange drücken für Listen':'Lange auf die Liste drücken zum Wechseln'):''}</small><a href="${QV_URL}" style="font-size:12px;color:#C4B5FD">QuickVocab öffnen ›</a></div>${extra}</section>`;
 }
 function moreRows(p){
   const r=[], v=L.veh, n=now(), e=wpEntry(n), pk=L.dc?nextPickup():null;
@@ -525,14 +589,14 @@ document.addEventListener('click',e=>{
   else if('wplogin' in t.dataset){wpLogin();return}
   else if('callink' in t.dataset){calLink();return}
   else if(t.dataset.wpday){wpSel=t.dataset.wpday===today()||t.dataset.wpday===wpSel?null:t.dataset.wpday;render();return}
-  else if(t.dataset.qv){const q=S.qv,a=t.dataset.qv,list=qvList()||[],n=list.length,i=n?qvIdx(list):0,go=k=>{q.cur[q.src]=list[k].fremdsprache;q.sol=false;qvLog('karte',list[k])};
+  else if(t.dataset.qv){const q=S.qv,a=t.dataset.qv,ql=qvList(),list=Array.isArray(ql)?ql:[],n=list.length,i=n?qvIdx(list):0,go=k=>{q.cur[qvSrc().k]=list[k].fremdsprache;q.sol=false;qvLog('karte',list[k])};
     if(a==='next'&&n)go(q.rnd&&n>1?(i+1+Math.floor(Math.random()*(n-1)))%n:(i+1)%n);
     if(a==='prev'&&n)go((i-1+n)%n);
     if(a==='sol'&&n){q.sol=!q.sol;if(q.sol)qvLog('auf',list[i])}
     if(a==='rnd'){q.rnd=true;if(n>1)go((i+1+Math.floor(Math.random()*(n-1)))%n)}   // Würfel: Zufallsmodus + sofort ein zufälliges Wort
     if(a==='lst'){if(!q.rnd&&n)go(0);q.rnd=false}   // Liste: in den Listenmodus; ist er schon aktiv, zurück zum Anfang (neueste)
     if(a==='owl'){qvOwl(list[i]);return}
-    if(a==='src'){const k=QV_SRC.findIndex(s=>s.k===q.src);q.src=QV_SRC[(k+1)%QV_SRC.length].k;q.sol=false}}
+    if(a==='src'){q.lang=q.lang==='Spanisch'?'Englisch':'Spanisch';q.sol=false}}   // kurz tippen: Sprache wie die Pille in QuickVocab
   else if(t.id==='setBtn'){openSet();return}
   else return;
   save();render();
