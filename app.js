@@ -1,7 +1,7 @@
 /* Feed – Tages-Übersicht (PWA). Reines ES-Modul ohne Build-Schritt.
    Daten: Firebase-Projekt daily-companion-24975 (gleiches wie Daily Companion, QuickVocab, EnyaqStrom), Dokument feed/<uid>
    { train: {0..6: Text}, az: {day, start, wk}, updatedAt }. Lokal zusätzlich localStorage 'feed.v1' (sofort sichtbar, offline). */
-const APP_V = '11';
+const APP_V = '12';
 let fb = null, user = null;   // fb = { auth, db, fs: Firestore-Funktionen, au: Auth-Funktionen }
 
 async function fbInit() {
