@@ -1,7 +1,7 @@
 /* Feed – Tages-Übersicht (PWA). Reines ES-Modul ohne Build-Schritt.
    Daten: Firebase-Projekt daily-companion-24975 (gleiches wie Daily Companion, QuickVocab, EnyaqStrom), Dokument feed/<uid>
    { train: {0..6: Text}, az: {day, start, wk}, updatedAt }. Lokal zusätzlich localStorage 'feed.v1' (sofort sichtbar, offline). */
-const APP_V = '3';
+const APP_V = '4';
 let fb = null, user = null;   // fb = { auth, db, fs: Firestore-Funktionen, au: Auth-Funktionen }
 
 async function fbInit() {
@@ -85,9 +85,9 @@ const hm=d=>d.toTimeString().slice(0,5);
    - EnyaqStrom: enyaqStrom/<uid>/reminders (nur lesen), Fahrzeugstatus über https://enyaqstromapp.vercel.app/api/vehicle (Firebase-Token, CORS dort freigegeben)
    - Wochenplaner (alte Version, eigenes Firebase-Projekt wochenplan-957ec): planung/wochenplan2026 { 'JJJJ-KWnn-Wochentag': {meal, mealId, chef H|J} },
      speisekammer/<mealId>.name, einkaufslisten/list-2026-KWnn-all { items: [{name, menge, einheit, mealName, checked}] } */
-const L = { dc: null, evRem: null, veh: null, vehErr: '', wx: null, wp: null, wpMeals: {}, shop: undefined, wpErr: '' };
-try { const c = JSON.parse(localStorage.getItem('feed.cache') || '{}'); if (c.veh) L.veh = c.veh; if (c.wx && Date.now() - c.wx.t < 3 * 36e5) L.wx = c.wx; } catch (e) { }
-const cacheSave = () => { try { localStorage.setItem('feed.cache', JSON.stringify({ veh: L.veh, wx: L.wx })) } catch (e) { } };
+const L = { cal: null, calErr: '', calNeed: false, dc: null, evRem: null, veh: null, vehErr: '', wx: null, wp: null, wpMeals: {}, shop: undefined, wpErr: '' };
+try { const c = JSON.parse(localStorage.getItem('feed.cache') || '{}'); if (c.veh) L.veh = c.veh; if (c.wx && Date.now() - c.wx.t < 3 * 36e5) L.wx = c.wx; if (c.cal && c.cal.d === today()) L.cal = c.cal; } catch (e) { }
+const cacheSave = () => { try { localStorage.setItem('feed.cache', JSON.stringify({ veh: L.veh, wx: L.wx, cal: L.cal })) } catch (e) { } };
 let liveUnsubs = [], wpFb = null, rerenderT = 0;
 const rerender = () => { clearTimeout(rerenderT); rerenderT = setTimeout(() => { if (!document.querySelector('#azStart:focus, #trainFields input:focus')) render(); }, 60); };
 const ENYAQ_URL = 'https://enyaqstromapp.vercel.app/', DC_URL = 'https://html-apps.github.io/DailyCompanion/', WP_URL = 'https://html-apps.github.io/Wochenplan/', QV_URL = 'https://html-apps.github.io/QuickVocab/';
@@ -97,7 +97,7 @@ function liveStart(u) {
   const { fs, db } = fb;
   liveUnsubs.push(fs.onSnapshot(fs.doc(db, 'userSettings', u.uid), sn => { L.dc = sn.data() || {}; rerender(); }, err => { L.dc = { err: err.code }; rerender(); }));
   liveUnsubs.push(fs.onSnapshot(fs.collection(db, 'enyaqStrom', u.uid, 'reminders'), sn => { L.evRem = sn.docs.map(d => d.data()); rerender(); }, () => { L.evRem = []; }));
-  vehLoad(); wpStart();
+  vehLoad(); wpStart(); calLoad();
 }
 /* Fahrzeug: höchstens alle 10 Min. neu (Škoda-API-Limit 20/h, EnyaqStrom puffert 60 s) */
 async function vehLoad(force) {
@@ -127,6 +127,35 @@ async function wxLoad() {
 const ymd = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 const isoWeek = date => { const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate())); d.setUTCDate(d.getUTCDate() + 4 - (d.getUTCDay() || 7)); const ys = new Date(Date.UTC(d.getUTCFullYear(), 0, 1)); return { week: Math.ceil(((d - ys) / 864e5 + 1) / 7), year: d.getUTCFullYear() }; };
 const fmtDM = iso => { const [y, m, d] = iso.split('-'); return `${+d}.${+m}.`; };
+
+
+/* ---------- Google Kalender (über EnyaqStrom api/google.js, gleiche dauerhafte Freigabe; 10 Min. zwischengespeichert) ---------- */
+async function calLoad(force) {
+  if (!user) return;
+  if (!force && L.cal && L.cal.d === today() && Date.now() - L.cal.t < 10 * 6e4) return;
+  const a = new Date(); a.setHours(0, 0, 0, 0); const b = new Date(a); b.setDate(a.getDate() + 2);
+  try {
+    const r = await fetch(ENYAQ_URL + 'api/google?action=calendar&from=' + encodeURIComponent(a.toISOString()) + '&to=' + encodeURIComponent(b.toISOString()), { headers: { Authorization: 'Bearer ' + await user.getIdToken() } });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok) { L.cal = { d: today(), t: Date.now(), events: j.events || [] }; L.calErr = ''; L.calNeed = false; cacheSave(); }
+    else { L.calNeed = !!j.needLink; L.calErr = j.error || ('Fehler ' + r.status); }
+  } catch (e) { L.calErr = 'nicht erreichbar'; }
+  rerender();
+}
+async function calLink() {
+  if (!user) return;
+  try {
+    const r = await fetch(ENYAQ_URL + 'api/google?action=start&ret=feed', { headers: { Authorization: 'Bearer ' + await user.getIdToken() } });
+    const j = await r.json().catch(() => ({})); if (!r.ok || !j.url) throw new Error(j.error || 'Fehler ' + r.status);
+    location.href = j.url;
+  } catch (e) { setStatus('Kalender: ' + e.message); }
+}
+/** Termine eines Tages (0 = heute, 1 = morgen): ganztägige zuerst */
+function calDay(off) {
+  const d = new Date(); d.setDate(d.getDate() + off); const k = ymd(d);
+  return (L.cal?.events || []).filter(e => e.allDay ? (e.start <= k && e.end > k) : ymd(new Date(e.start)) === k)
+    .sort((x, y) => (y.allDay - x.allDay) || String(x.start).localeCompare(String(y.start)));
+}
 
 /* ---------- Wochenplaner (alte Version) ---------- */
 async function wpStart() {
@@ -226,8 +255,6 @@ function isDutyMonth(ym) {
   return ((diff % every) + every) % every === 0;
 }
 
-const CAL_TODAY=[['08:30','#7DD3FC','SE-Team Tankventil'],['13:00','#FBBF24','Abstimmung Lieferungen'],['18:30','#C4B5FD','Friseur']];
-const CAL_TMR=[['07:30','#7DD3FC','Frühbesprechung'],['16:00','#FBBF24','Paket abholen']];
 
 function azCard(){
   const st=azStart();
@@ -275,7 +302,16 @@ function trainTile(note){
   const d=now().getDay();
   return `<div class="wx tile" style="margin-top:12px"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#7DD3FC" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 7v10M18 7v10M3 9v6M21 9v6M6 12h12"/></svg><div style="flex:1"><small>Training heute · ${DAYL[d]}</small><b style="font-size:18px">${esc(S.train[d]||'Kein Training eingetragen')}</b><small style="${S.train[d]?note[1]:''}">${S.train[d]?note[0]:'Festlegen über das H oben rechts'}</small></div></div>`;
 }
-const calList=(t,list)=>`<div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:16px"><b style="font-size:17px">${t}</b><small>Google Kalender</small></div><div style="margin-top:6px">${list.map(([a,c,x])=>`<div class="cal"><span>${a}</span><i style="background:${c}"></i><span>${esc(x)}</span></div>`).join('')}</div>`;
+function calBlock(off){
+  const t=off?'Termine morgen':'Termine heute', head=`<div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:16px"><b style="font-size:17px">${t}</b><small>Google Kalender</small></div>`;
+  if(!user) return '';
+  if(L.calNeed) return head+`<p style="margin:6px 0 0;font-size:14px;color:#A8CBE0">Einmal bei Google zustimmen, dann erscheinen hier deine Termine.</p><button class="btn" data-callink style="background:#16324A;color:#E0F2FE">Google Kalender verbinden</button>`;
+  if(!L.cal) return head+`<p style="margin:6px 0 0;font-size:14px;color:#A8CBE0">${L.calErr?esc(L.calErr):'lädt …'}</p>`;
+  const ev=calDay(off), nowT=Date.now();
+  if(!ev.length) return head+`<p style="margin:6px 0 0;font-size:14px;color:#A8CBE0">Keine Termine.</p>`;
+  return head+`<div style="margin-top:6px">${ev.slice(0,8).map(e=>{const past=!e.allDay&&!off&&new Date(e.end)<nowT;
+    return `<div class="cal" style="${past?'opacity:.45':''}"><span${e.allDay?' class="ad"':''}>${e.allDay?'ganztägig':hm(new Date(e.start))}</span><i style="background:${esc(e.color||'#7DD3FC')}"></i><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(e.title)}</span></div>`}).join('')}</div>`;
+}
 function remList(list,empty){
   if(!user) return `<p style="margin:8px 0 0;font-size:14px;color:#A8CBE0">Nach der Anmeldung erscheinen hier deine Erinnerungen.</p>`;
   if(!L.dc) return `<p style="margin:8px 0 0;font-size:14px;color:#A8CBE0">lädt …</p>`;
@@ -286,11 +322,11 @@ function remList(list,empty){
 }
 function dcCard(p){
   const head=`<section class="c dc" aria-label="Daily Companion"><div class="ch"><b>Daily Companion</b><span>${DAYL[now().getDay()]}</span></div>`;
-  if(p==='m') return head+trainTile(['aus deinem Wochenplan',''])+`<b style="display:block;font-size:17px;margin-top:16px">Heute fällig</b>${remList(dcOpen(0),'Heute steht nichts an.')}`+calList('Termine heute <span class="ex-tag">Beispiel</span>',CAL_TODAY)+`<a class="btn" href="${DC_URL}" style="background:var(--dc);color:#0B1117">Daily Companion öffnen</a></section>`;
+  if(p==='m') return head+trainTile(['aus deinem Wochenplan',''])+`<b style="display:block;font-size:17px;margin-top:16px">Heute fällig</b>${remList(dcOpen(0),'Heute steht nichts an.')}`+calBlock(0)+`<a class="btn" href="${DC_URL}" style="background:var(--dc);color:#0B1117">Daily Companion öffnen</a></section>`;
   return head+`<b style="display:block;font-size:17px;margin-top:12px">Erinnerungen</b>${remList(dcOpen(0),'Für heute ist alles erledigt.')}`
     +trainTile(['heute laut Wochenplan',''])
     +(dcOpen(1).length?`<b style="display:block;font-size:17px;margin-top:16px">Morgen</b>${remList(dcOpen(1),'')}`:'')
-    +calList('Termine morgen <span class="ex-tag">Beispiel</span>',CAL_TMR)+`<a class="btn" href="${DC_URL}" style="background:#16324A;color:#E0F2FE">Tagebuch öffnen</a></section>`;
+    +calBlock(1)+`<a class="btn" href="${DC_URL}" style="background:#16324A;color:#E0F2FE">Tagebuch öffnen</a></section>`;
 }
 function nextPickup(){const t=today();return wastePickups().find(x=>x.date>t)||null}
 function trashCard(){
@@ -343,6 +379,7 @@ function moreRows(p){
   if(p==='d') r.push(['#86EFAC','Arbeitszeit · Feierabend '+azEnd(),'#']);
   if(p!=='d'&&L.wp) r.push(['#FBBF24',`Wochenplaner · ${p==='e'?'morgen':'heute'}: ${wpMealName(p==='e'?wpEntry(new Date(Date.now()+864e5)):e)||'noch offen'}`,WP_URL]);
   if(p==='m'&&pk) r.push(['#7DD3FC',`Müllplan · ${pk.types.map(x=>WASTE[x][0]).join(' + ')} ${fmtDM(pk.date)}`,DC_URL]);
+  if(p==='d'&&L.cal){const nx=calDay(0).find(e=>!e.allDay&&new Date(e.start)>now()); if(nx) r.push(['#C4B5FD',`Termin ${hm(new Date(nx.start))} · ${nx.title}`,'https://calendar.google.com/']);}
   if(p==='d'&&L.dc){const k=dcOpen(0).length; r.push(['#7DD3FC',`Daily · ${k?k+' Erinnerung'+(k>1?'en':'')+' heute':'heute nichts fällig'}`,DC_URL]);}
   return r;
 }
@@ -368,6 +405,7 @@ document.addEventListener('click',e=>{
   else if('vehref' in t.dataset){vehLoad(true);return}
   else if(t.dataset.dcdone){dcDone(t.dataset.dcdone);return}
   else if('wplogin' in t.dataset){wpLogin();return}
+  else if('callink' in t.dataset){calLink();return}
   else if(t.dataset.qv){const q=S.qv,L=VOC[q.lang].length;
     if(t.dataset.qv==='next'){q.i=q.rnd?Math.floor(Math.random()*L):(q.i+1)%L;q.sol=false}
     if(t.dataset.qv==='prev'){q.i=(q.i-1+L)%L;q.sol=false}
@@ -398,12 +436,29 @@ render();
 setInterval(()=>{if(!document.querySelector('#azStart:focus'))render()},60000);
 
 /* Start: ?p=m|d|e öffnet einen Abschnitt (Kurzbefehl), Version, Service Worker, Firebase */
-const qp = new URLSearchParams(location.search).get('p');
+const qs = new URLSearchParams(location.search), qp = qs.get('p'), qc = qs.get('cal');
+if (qc) { statusMsg = qc === 'ok' ? 'Google Kalender verbunden' : 'Kalender nicht verbunden: ' + (qs.get('m') || 'abgebrochen'); history.replaceState(null, '', location.pathname); setTimeout(() => { setStatus(''); }, 8000); }
 if (qp && ['m', 'd', 'e'].includes(qp)) { S.p = qp === autoP() ? null : qp; history.replaceState(null, '', location.pathname + location.hash); render(); }
 document.getElementById('ver').textContent = 'Feed v' + APP_V;
 acctRender(); setStatus();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('/sw.js').catch(() => {});
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); vehLoad(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); vehLoad(); calLoad(); } });
+/* Wischen zwischen Morgen · Mittag · Abend (nicht auf Eingabefeldern, waagerecht deutlich > senkrecht) */
+{ let sx = 0, sy = 0, ok = false;
+  const app = document.getElementById('app');
+  app.addEventListener('touchstart', e => { const t = e.touches[0]; ok = e.touches.length === 1 && !e.target.closest('input,textarea,select,.qvc,dialog'); sx = t.clientX; sy = t.clientY; }, { passive: true });
+  app.addEventListener('touchend', e => {
+    if (!ok) return; const t = e.changedTouches[0], dx = t.clientX - sx, dy = t.clientY - sy;
+    if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.6) return;
+    goSection(dx < 0 ? 1 : -1);
+  }, { passive: true });
+}
+function goSection(step) {
+  const order = ['m', 'd', 'e'], i = order.indexOf(P()), n = order[i + step]; if (!n) return;
+  S.p = n === autoP() ? null : n; save(); render();
+  const f = document.getElementById('feed'); f.classList.remove('sl-l', 'sl-r'); void f.offsetWidth; f.classList.add(step > 0 ? 'sl-l' : 'sl-r');
+  window.scrollTo({ top: 0 });
+}
 async function wpLogin() {
   if (!wpFb) return; const pr = new wpFb.au.GoogleAuthProvider(); pr.setCustomParameters({ prompt: 'select_account' });
   try { await wpFb.au.signInWithPopup(wpFb.auth, pr); L.wpErr = ''; rerender(); } catch (e) { setStatus(e.code === 'auth/unauthorized-domain' ? 'Wochenplaner: feed-omega-nine.vercel.app ist dort noch keine autorisierte Domain' : 'Anmeldung abgebrochen'); }

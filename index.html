@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Feed</title>
-<meta name="theme-color" content="#0B1117">
+<meta name="theme-color" content="#000000">
 <link rel="manifest" href="/manifest.json">
 <link rel="icon" href="/icons/icon-192.png">
 <link rel="apple-touch-icon" href="/icons/apple-180.png">
@@ -25,7 +25,9 @@ h1,h2,.num{font-family:'Space Grotesk',Inter,sans-serif}
 </head>
 <body>
 <style>
-.app{max-width:440px;margin:0 auto;min-height:100vh;background:var(--bg);padding:20px 16px 40px;display:flex;flex-direction:column;gap:14px}
+.topfade{position:fixed;left:0;right:0;top:0;height:34px;z-index:20;pointer-events:none;background:linear-gradient(#000,rgba(0,0,0,.55) 45%,rgba(11,17,23,0))}
+/* alles etwas kleiner: zoom statt jede Größe einzeln (0,88 × 500 px = 440 px sichtbar) */
+.app{zoom:.88;max-width:500px;margin:0 auto;min-height:calc(100vh / .88);background:var(--bg);padding:20px 16px 40px;display:flex;flex-direction:column;gap:14px}
 .top{display:flex;justify-content:space-between;align-items:center;padding:4px 4px 0}
 .top small{font-size:14px;color:var(--mute)}
 .top h1{margin:4px 0 0;font-size:27px;font-weight:600;letter-spacing:-.5px;line-height:1.1}
@@ -36,6 +38,7 @@ h1,h2,.num{font-family:'Space Grotesk',Inter,sans-serif}
 .lbl{font-size:13px;font-weight:600;color:var(--mute);margin-top:6px;display:flex;justify-content:space-between}
 .demo{font-size:12px;color:var(--mute);text-align:center}
 </style>
+<div class="topfade" aria-hidden="true"></div>
 <main class="app" id="app">
 <div class="top">
 <div><small id="date"></small><h1 id="hello">Guten Tag, Hendrik</h1></div>
@@ -79,7 +82,8 @@ h1,h2,.num{font-family:'Space Grotesk',Inter,sans-serif}
 .tin label{font-size:14px;color:#A9D4B4;flex:1}
 .tin input{width:156px;height:48px;border-radius:12px;border:1px solid #24402D;background:#0A1C11;padding:0 12px;font-size:20px;font-weight:600;color-scheme:dark}
 .cal{display:flex;gap:12px;align-items:center;padding:11px 0;border-top:1px solid #1B3550;font-size:15px}
-.cal span:first-child{width:48px;flex:none;color:#A8CBE0}
+.cal span:first-child{width:48px;flex:none;color:#A8CBE0;font-variant-numeric:tabular-nums}
+.cal span.ad{font-size:11px;letter-spacing:.02em}
 .cal i{width:4px;height:22px;border-radius:2px;flex:none}
 .chk{display:flex;align-items:center;gap:12px;padding:11px 0;font-size:15px}
 .chk input{width:22px;height:22px;margin:0;flex:none}
@@ -101,6 +105,9 @@ h1,h2,.num{font-family:'Space Grotesk',Inter,sans-serif}
 .wk{display:flex;gap:6px;margin-top:12px}
 .wk span{flex:1;text-align:center;padding:8px 0;border-radius:10px;font-size:13px}
 dialog::backdrop{background:rgba(0,0,0,.6)}
+#feed.sl-l{animation:slL .22s ease-out}#feed.sl-r{animation:slR .22s ease-out}
+@keyframes slL{from{transform:translateX(28px);opacity:.3}}@keyframes slR{from{transform:translateX(-28px);opacity:.3}}
+dialog{zoom:.88}
 .ex-tag{font-size:11px;font-weight:600;padding:2px 6px;border-radius:6px;background:rgba(255,255,255,.1);color:var(--mute);vertical-align:2px;margin-left:4px}
 </style>
 
@@ -115,6 +122,6 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 </form>
 </dialog>
 
-<script type="module" src="/app.js?v=3"></script>
+<script type="module" src="/app.js?v=4"></script>
 </body>
 </html>
