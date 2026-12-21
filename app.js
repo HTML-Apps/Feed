@@ -1,7 +1,7 @@
 /* Feed – Tages-Übersicht (PWA). Reines ES-Modul ohne Build-Schritt.
    Daten: Firebase-Projekt daily-companion-24975 (gleiches wie Daily Companion, QuickVocab, EnyaqStrom), Dokument feed/<uid>
    { train: {0..6: Text}, az: {day, start, wk}, updatedAt }. Lokal zusätzlich localStorage 'feed.v1' (sofort sichtbar, offline). */
-const APP_V = '13';
+const APP_V = '14';
 let fb = null, user = null;   // fb = { auth, db, fs: Firestore-Funktionen, au: Auth-Funktionen }
 
 async function fbInit() {
@@ -68,10 +68,10 @@ function avSync(p) {
 }
 function acctRender() {
   const el = document.getElementById('acct'), av = document.getElementById('setBtn'); if (!el) return;
-  if (av) { av.textContent = user ? (user.displayName || user.email || 'H').trim()[0].toUpperCase() : 'H'; av.classList.toggle('pic', !!user); av.style.boxShadow = user ? 'inset 0 0 0 2px #86EFAC' : 'none'; }
+  if (av) { av.textContent = user ? (user.displayName || user.email || 'H').trim()[0].toUpperCase() : 'H'; av.classList.toggle('pic', !!user); av.style.boxShadow = user ? 'inset 0 0 0 2px #34D399' : 'none'; }
   el.innerHTML = user
     ? `<div style="font-size:13px;color:var(--mute)">Angemeldet als</div><div style="font-weight:600;margin-top:2px;overflow-wrap:anywhere">${esc(user.email || user.displayName || 'Google-Konto')}</div><button type="button" id="logoutBtn" class="btn" style="background:#1C2631;color:var(--ink);height:44px">Abmelden</button>`
-    : `<div style="font-size:14px;color:var(--mute)">Mit demselben Google-Konto wie Daily Companion und EnyaqStrom – dann gelten Training und Arbeitsbeginn auf allen Geräten.</div><button type="button" id="loginBtn" class="btn" style="background:#86EFAC;color:#06210F;height:44px">Mit Google anmelden</button>`;
+    : `<div style="font-size:14px;color:var(--mute)">Mit demselben Google-Konto wie Daily Companion und EnyaqStrom – dann gelten Training und Arbeitsbeginn auf allen Geräten.</div><button type="button" id="loginBtn" class="btn" style="background:#34D399;color:#022C22;height:44px">Mit Google anmelden</button>`;
 }
 document.addEventListener('click', async e => {
   const t = e.target.closest('button'); if (!t) return;
@@ -266,7 +266,7 @@ function qvPickRender() {
   const row = (name, n, extra = '') => `<button type="button" class="qvp-r" data-qvpick="${esc(name)}" aria-pressed="${cur.sprache === qvPickLang && cur.liste === name}"><span>${extra}${esc(name)}</span><small>${n ?? ''}</small></button>`;
   d.innerHTML = `<div class="qvp-h"><b>Liste wählen</b><button type="button" data-qvpclose aria-label="Schließen">✕</button></div>
 <div class="qvp-l">${langs.map(l => `<button type="button" data-qvplang="${esc(l)}" aria-pressed="${l === qvPickLang}">${esc(QV_KURZ[l] || l)}</button>`).join('')}</div>
-<div class="qvp-list">${row(QV_HARD, hn, '⚡ ')}${L.qvLangs ? ls.map(l => row(l.name, l.n)).join('') : '<p style="color:#CFC6EE;font-size:14px;margin:12px 4px">Listen werden geladen …</p>'}</div>`;
+<div class="qvp-list">${row(QV_HARD, hn, '⚡ ')}${L.qvLangs ? ls.map(l => row(l.name, l.n)).join('') : '<p style="color:#94A3B8;font-size:14px;margin:12px 4px">Listen werden geladen …</p>'}</div>`;
 }
 /* lange drücken auf die Pille */
 { let tm = 0, long = false;
@@ -448,7 +448,7 @@ function azCard(){
   const head=`<div class="ch"><b>Arbeitszeit</b><span>${S.az.wk} h/Woche · 45 min Pause</span></div>
 <div class="tin"><label for="azStart">Beginn der Arbeit</label><input type="time" id="azStart" value="${esc(st)}"></div>
 <div class="seg2" role="group" aria-label="Wochenstunden">${[35,37,40].map(w=>`<button data-wk="${w}" aria-pressed="${S.az.wk==w}">${w} h</button>`).join('')}</div>`;
-  if(!st) return `<section class="c az" id="arbeitszeit" aria-label="Arbeitszeitrechner">${head}<button class="btn" data-aznow style="background:var(--az);color:#06210F">Jetzt angefangen (${hm(now())})</button></section>`;
+  if(!st) return `<section class="c az" id="arbeitszeit" aria-label="Arbeitszeitrechner">${head}<button class="btn" data-aznow style="background:var(--acc2);color:#fff">Jetzt angefangen (${hm(now())})</button></section>`;
   const [h,m]=st.split(':').map(Number),b=now();b.setHours(h,m,0,0);
   const soll={35:7,37:7.4,40:8}[S.az.wk],pause=45*6e4;
   const end=new Date(+b+soll*36e5+pause),max=new Date(+b+10*36e5+pause);
@@ -456,26 +456,26 @@ function azCard(){
   const pct=Math.max(0,Math.min(100,(now()-b)/(end-b)*100));
   return `<section class="c az" id="arbeitszeit" aria-label="Arbeitszeitrechner">${head}
 <div style="display:flex;align-items:baseline;gap:10px;margin-top:18px"><span class="num big" style="font-size:44px">${hm(end)}</span><small style="font-size:15px">Feierabend (Soll)</small></div>
-<div class="bar" style="background:#0A1C11"><i style="width:${pct}%;background:var(--az)"></i></div>
-<div class="g2"><div class="tile"><small>Obergrenze 10 h</small><b>${hm(max)} Uhr</b></div><div class="tile"><small>Abweichung jetzt</small><b style="color:${diff>=0?'#86EFAC':'#FDBA74'}">${sg}${Math.floor(a/60)} h ${a%60} min</b></div></div>
+<div class="bar" style="background:#1E293B"><i style="width:${pct}%;background:var(--az)"></i></div>
+<div class="g2"><div class="tile"><small>Obergrenze 10 h</small><b>${hm(max)} Uhr</b></div><div class="tile"><small>Abweichung jetzt</small><b style="color:${diff>=0?'#34D399':'#FBBF24'}">${sg}${Math.floor(a/60)} h ${a%60} min</b></div></div>
 </section>`;
 }
 function evCard(p){
   const v=L.veh, sub=v?.capturedAt?('Stand '+hm(new Date(v.capturedAt))):'';
-  if(!user) return `<section class="c ev" aria-label="EnyaqStrom"><div class="ch"><b>EnyaqStrom</b></div><p style="margin:12px 0 0;color:#A7D8CF">Nach der Anmeldung siehst du hier Akku, Reichweite und fällige Erinnerungen.</p></section>`;
+  if(!user) return `<section class="c ev" aria-label="EnyaqStrom"><div class="ch"><b>EnyaqStrom</b></div><p style="margin:12px 0 0;color:#94A3B8">Nach der Anmeldung siehst du hier Akku, Reichweite und fällige Erinnerungen.</p></section>`;
   const soc=v?.soc, km=v?.rangeKm;
   const charging=v&&/CHARGING$/.test(v.chargeState||'')&&v.chargeState!=='READY_FOR_CHARGING';
   const t=p==='m'?L.wx?.mornToday:L.wx?.mornTomorrow, cold=t!=null&&t<=1;
-  const wx=(p==='m'||p==='e')&&L.wx?`<div class="wx tile"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="${cold?'#7DD3FC':'#A7D8CF'}" stroke-width="2" stroke-linecap="round" aria-hidden="true">${cold?'<path d="M12 2v20M5 6l14 12M5 18L19 6"/>':'<path d="M14 14.8V4a2 2 0 1 0-4 0v10.8a4 4 0 1 0 4 0z"/>'}</svg><div style="flex:1"><b style="font-size:15px">${p==='m'?'Jetzt':'Morgen früh'} ${fmtT(p==='m'?L.wx.now:t)}${cold?' · Scheibe wohl vereist':''}</b><small>${cold?(p==='m'?'Vorklimatisieren lohnt sich':'Morgen früh vorklimatisieren'):'kein Frost erwartet'}</small></div></div>`:'';
+  const wx=(p==='m'||p==='e')&&L.wx?`<div class="wx tile"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="${cold?'#7DD3FC':'#94A3B8'}" stroke-width="2" stroke-linecap="round" aria-hidden="true">${cold?'<path d="M12 2v20M5 6l14 12M5 18L19 6"/>':'<path d="M14 14.8V4a2 2 0 1 0-4 0v10.8a4 4 0 1 0 4 0z"/>'}</svg><div style="flex:1"><b style="font-size:15px">${p==='m'?'Jetzt':'Morgen früh'} ${fmtT(p==='m'?L.wx.now:t)}${cold?' · Scheibe wohl vereist':''}</b><small>${cold?(p==='m'?'Vorklimatisieren lohnt sich':'Morgen früh vorklimatisieren'):'kein Frost erwartet'}</small></div></div>`:'';
   const rems=evRemOpen(), r0=rems[0];
-  const remTile=`<div class="tile"><small>Erinnerung</small><b style="color:${r0?(r0.s==='over'?'#FDBA74':'#E7EDF3'):'#86EFAC'};display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${r0?esc(r0.r.title):'nichts fällig'}</b></div>`;
+  const remTile=`<div class="tile"><small>Erinnerung</small><b style="color:${r0?(r0.s==='over'?'#FBBF24':'#F1F5F9'):'#34D399'};display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${r0?esc(r0.r.title):'nichts fällig'}</b></div>`;
   const second=charging?`<div class="tile"><small>Lädt gerade</small><b>${v.chargePowerKw?String(v.chargePowerKw).replace('.',',')+' kW':'ja'}${v.fullAt?' · voll '+hm(new Date(v.fullAt)):''}</b></div>`
-    :`<div class="tile"><small>${v?.locked==='NO'||v?.doorsLocked==='NO'?'Achtung':'Ladeziel'}</small><b style="${v?.locked==='NO'||v?.doorsLocked==='NO'?'color:#FDBA74':''}">${v?.locked==='NO'||v?.doorsLocked==='NO'?'nicht abgeschlossen':(v?.targetSoc!=null?v.targetSoc+' %':'–')}</b></div>`;
+    :`<div class="tile"><small>${v?.locked==='NO'||v?.doorsLocked==='NO'?'Achtung':'Ladeziel'}</small><b style="${v?.locked==='NO'||v?.doorsLocked==='NO'?'color:#FBBF24':''}">${v?.locked==='NO'||v?.doorsLocked==='NO'?'nicht abgeschlossen':(v?.targetSoc!=null?v.targetSoc+' %':'–')}</b></div>`;
   return `<section class="c ev" aria-label="EnyaqStrom"><div class="ch"><b>EnyaqStrom</b><span>${esc(sub||L.vehErr||'lädt …')}</span></div>
 <div style="display:flex;align-items:baseline;gap:10px;margin-top:12px"><span class="num big">${soc!=null?soc+' %':'–'}</span><small style="font-size:17px">${km!=null?km+' km':''}</small></div>
-<div class="bar" style="background:#0B1F1C"><i style="width:${soc||0}%;background:var(--ev)"></i></div>${wx}
+<div class="bar" style="background:#1E293B"><i style="width:${soc||0}%;background:var(--ev)"></i></div>${wx}
 <div class="g2">${second}${remTile}</div>
-<div class="row2"><a class="btn" href="${ENYAQ_URL}" style="background:var(--ev);color:#06211D">EnyaqStrom öffnen</a><button class="btn" data-vehref style="background:#0B1F1C;color:#CCFBF1;flex:0 0 120px">Aktualisieren</button></div></section>`;
+<div class="row2"><a class="btn" href="${ENYAQ_URL}" style="background:var(--acc2);color:#fff">EnyaqStrom öffnen</a><button class="btn" data-vehref style="background:#1E293B;color:#F1F5F9;flex:0 0 120px">Aktualisieren</button></div></section>`;
 }
 const fmtT=t=>t==null?'':(Math.round(t*10)/10).toString().replace('.',',').replace('-','−')+' °C';
 function evRemOpen(){
@@ -487,97 +487,97 @@ function evRemOpen(){
 }
 function trainTile(note){
   const d=now().getDay();
-  return `<div class="wx tile" style="margin-top:12px"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#7DD3FC" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 7v10M18 7v10M3 9v6M21 9v6M6 12h12"/></svg><div style="flex:1"><small>Training heute · ${DAYL[d]}</small><b style="font-size:18px">${esc(S.train[d]||'Kein Training eingetragen')}</b><small style="${S.train[d]?note[1]:''}">${S.train[d]?note[0]:'Festlegen über das H oben rechts'}</small></div></div>`;
+  return `<div class="wx tile" style="margin-top:12px"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#94A3B8" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 7v10M18 7v10M3 9v6M21 9v6M6 12h12"/></svg><div style="flex:1"><small>Training heute · ${DAYL[d]}</small><b style="font-size:18px">${esc(S.train[d]||'Kein Training eingetragen')}</b><small style="${S.train[d]?note[1]:''}">${S.train[d]?note[0]:'Festlegen über das H oben rechts'}</small></div></div>`;
 }
 function calBlock(off){
   const t=off?'Termine morgen':'Termine heute', head=`<div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:16px"><b style="font-size:17px">${t}</b><small>Google Kalender</small></div>`;
   if(!user) return '';
-  if(L.calNeed) return head+`<p style="margin:6px 0 0;font-size:14px;color:#A8CBE0">Einmal bei Google zustimmen, dann erscheinen hier deine Termine.</p><button class="btn" data-callink style="background:#16324A;color:#E0F2FE">Google Kalender verbinden</button>`;
-  if(!L.cal) return head+`<p style="margin:6px 0 0;font-size:14px;color:#A8CBE0">${L.calErr?esc(L.calErr):'lädt …'}</p>`;
+  if(L.calNeed) return head+`<p style="margin:6px 0 0;font-size:14px;color:#94A3B8">Einmal bei Google zustimmen, dann erscheinen hier deine Termine.</p><button class="btn" data-callink style="background:#1E293B;color:#F1F5F9">Google Kalender verbinden</button>`;
+  if(!L.cal) return head+`<p style="margin:6px 0 0;font-size:14px;color:#94A3B8">${L.calErr?esc(L.calErr):'lädt …'}</p>`;
   const ev=calDay(off), nowT=Date.now();
-  if(!ev.length) return head+`<p style="margin:6px 0 0;font-size:14px;color:#A8CBE0">Keine Termine.</p>`;
+  if(!ev.length) return head+`<p style="margin:6px 0 0;font-size:14px;color:#94A3B8">Keine Termine.</p>`;
   return head+`<div style="margin-top:6px">${ev.slice(0,8).map(e=>{const past=!e.allDay&&!off&&new Date(e.end)<nowT;
-    return `<div class="cal" style="${past?'opacity:.45':''}"><span${e.allDay?' class="ad"':''}>${e.allDay?'ganztägig':hm(new Date(e.start))}</span><i style="background:${esc(e.color||'#7DD3FC')}"></i><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(e.title)}</span></div>`}).join('')}</div>`;
+    return `<div class="cal" style="${past?'opacity:.45':''}"><span${e.allDay?' class="ad"':''}>${e.allDay?'ganztägig':hm(new Date(e.start))}</span><i style="background:${esc(e.color||'#34D399')}"></i><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(e.title)}</span></div>`}).join('')}</div>`;
 }
 function remList(list,empty){
-  if(!user) return `<p style="margin:8px 0 0;font-size:14px;color:#A8CBE0">Nach der Anmeldung erscheinen hier deine Erinnerungen.</p>`;
-  if(!L.dc) return `<p style="margin:8px 0 0;font-size:14px;color:#A8CBE0">lädt …</p>`;
-  if(!list.length) return `<p style="margin:8px 0 0;font-size:14px;color:#A8CBE0">${empty}</p>`;
+  if(!user) return `<p style="margin:8px 0 0;font-size:14px;color:#94A3B8">Nach der Anmeldung erscheinen hier deine Erinnerungen.</p>`;
+  if(!L.dc) return `<p style="margin:8px 0 0;font-size:14px;color:#94A3B8">lädt …</p>`;
+  if(!list.length) return `<p style="margin:8px 0 0;font-size:14px;color:#94A3B8">${empty}</p>`;
   const t0=new Date();t0.setHours(0,0,0,0);
   return `<div style="display:flex;flex-direction:column;gap:6px;margin-top:8px">${list.slice(0,6).map(r=>{const d=parseDue(r.due),over=d<t0;
-    return `<label class="chk tile"><input type="checkbox" data-dcdone="${esc(r.id)}" style="accent-color:#7DD3FC"><span style="flex:1">${esc(r.title)}</span><small style="${over?'color:#FDBA74':''}">${over?'seit '+fmtDM(ymd(d)):hm(d)}</small></label>`}).join('')}</div>`;
+    return `<label class="chk tile"><input type="checkbox" data-dcdone="${esc(r.id)}" style="accent-color:#10B981"><span style="flex:1">${esc(r.title)}</span><small style="${over?'color:#FBBF24':''}">${over?'seit '+fmtDM(ymd(d)):hm(d)}</small></label>`}).join('')}</div>`;
 }
 function dcCard(p){
   const head=`<section class="c dc" aria-label="Daily Companion"><div class="ch"><b>Daily Companion</b><span>${DAYL[now().getDay()]}</span></div>`;
-  if(p==='m') return head+trainTile(['aus deinem Wochenplan',''])+`<b style="display:block;font-size:17px;margin-top:16px">Heute fällig</b>${remList(dcOpen(0),'Heute steht nichts an.')}`+calBlock(0)+`<a class="btn" href="${DC_URL}" style="background:var(--dc);color:#0B1117">Daily Companion öffnen</a></section>`;
+  if(p==='m') return head+trainTile(['aus deinem Wochenplan',''])+`<b style="display:block;font-size:17px;margin-top:16px">Heute fällig</b>${remList(dcOpen(0),'Heute steht nichts an.')}`+calBlock(0)+`<a class="btn" href="${DC_URL}" style="background:var(--acc2);color:#fff">Daily Companion öffnen</a></section>`;
   return head+`<b style="display:block;font-size:17px;margin-top:12px">Erinnerungen</b>${remList(dcOpen(0),'Für heute ist alles erledigt.')}`
     +trainTile(['heute laut Wochenplan',''])
     +(dcOpen(1).length?`<b style="display:block;font-size:17px;margin-top:16px">Morgen</b>${remList(dcOpen(1),'')}`:'')
-    +calBlock(1)+`<a class="btn" href="${DC_URL}" style="background:#16324A;color:#E0F2FE">Tagebuch öffnen</a></section>`;
+    +calBlock(1)+`<a class="btn" href="${DC_URL}" style="background:#1E293B;color:#F1F5F9">Tagebuch öffnen</a></section>`;
 }
 function nextPickup(){const t=today();return wastePickups().find(x=>x.date>t)||null}
 function trashCard(){
-  const head=`<section class="c" style="background:#10283A" aria-label="Müllplan"><div class="ch"><b style="color:var(--dc)">Müllplan</b>`;
-  if(!user||!L.dc) return head+`</div><p style="margin:12px 0 0;color:#A8CBE0">${user?'lädt …':'Nach der Anmeldung siehst du hier die nächste Abfuhr.'}</p></section>`;
-  const pk=nextPickup(); if(!pk) return head+`</div><p style="margin:12px 0 0;color:#A8CBE0">Kein Abfuhrtermin mehr im Plan – neuen Jahresplan im Daily Companion einlesen.</p></section>`;
+  const head=`<section class="c" aria-label="Müllplan"><div class="ch"><b style="color:var(--dc)">Müllplan</b>`;
+  if(!user||!L.dc) return head+`</div><p style="margin:12px 0 0;color:#94A3B8">${user?'lädt …':'Nach der Anmeldung siehst du hier die nächste Abfuhr.'}</p></section>`;
+  const pk=nextPickup(); if(!pk) return head+`</div><p style="margin:12px 0 0;color:#94A3B8">Kein Abfuhrtermin mehr im Plan – neuen Jahresplan im Daily Companion einlesen.</p></section>`;
   const tmr=ymd(new Date(Date.now()+864e5)), isTmr=pk.date===tmr, duty=isDutyMonth(pk.date.slice(0,7));
   const rem=dcRems().find(r=>r.id==='waste-'+pk.date), out=!!rem?.done, lbl=pk.types.map(x=>WASTE[x][0]).join(' + ');
   const days=Math.round((new Date(pk.date+'T00:00')-new Date(today()+'T00:00'))/864e5);
   const bins=pk.types.map(x=>`<span style="width:${isTmr?34:26}px;height:${isTmr?40:30}px;border-radius:6px;background:${WASTE[x][1]};display:inline-block"></span>`).join('');
   const after=wastePickups().filter(x=>x.date>pk.date).slice(0,2).map(x=>`${x.types.map(y=>WASTE[y][0]).join(' + ')} ${['So','Mo','Di','Mi','Do','Fr','Sa'][new Date(x.date+'T00:00').getDay()]} ${fmtDM(x.date)}`);
   const big=isTmr&&duty;
-  return head+`<span style="color:#A8CBE0">${isTmr?'Abfuhr morgen früh':days+' Tage bis zur Abfuhr'}</span></div>
-<div style="display:flex;gap:16px;align-items:center;margin-top:14px"><div style="display:flex;gap:6px;flex:none">${out?'<span style="width:72px;height:72px;border-radius:20px;background:#166534;display:flex;align-items:center;justify-content:center"><svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg></span>':bins}</div>
-<div><h2 style="margin:0;font-size:${big?25:21}px;line-height:1.15">${big?(out?'Steht draußen':esc(lbl)+' raus'):esc(lbl)+(isTmr?' morgen':' am '+fmtDM(pk.date))}</h2><small style="color:#A8CBE0;font-size:14px">${duty?'Du hast Mülldienst · Abfuhr sehr früh':'Diesmal kein Mülldienst für dich'}</small></div></div>
-${big&&rem&&!out?`<button class="btn" data-dcdone="${esc(rem.id)}" style="background:var(--dc);color:#0B1117">Steht draußen</button>`:''}
-<div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:13px;color:#A8CBE0;margin-top:14px"><span>Danach: ${esc(after.join(' · ')||'–')}</span></div></section>`;
+  return head+`<span style="color:#94A3B8">${isTmr?'Abfuhr morgen früh':days+' Tage bis zur Abfuhr'}</span></div>
+<div style="display:flex;gap:16px;align-items:center;margin-top:14px"><div style="display:flex;gap:6px;flex:none">${out?'<span style="width:72px;height:72px;border-radius:20px;background:#065F46;display:flex;align-items:center;justify-content:center"><svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg></span>':bins}</div>
+<div><h2 style="margin:0;font-size:${big?25:21}px;line-height:1.15">${big?(out?'Steht draußen':esc(lbl)+' raus'):esc(lbl)+(isTmr?' morgen':' am '+fmtDM(pk.date))}</h2><small style="color:#94A3B8;font-size:14px">${duty?'Du hast Mülldienst · Abfuhr sehr früh':'Diesmal kein Mülldienst für dich'}</small></div></div>
+${big&&rem&&!out?`<button class="btn" data-dcdone="${esc(rem.id)}" style="background:var(--acc2);color:#fff">Steht draußen</button>`:''}
+<div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:13px;color:#94A3B8;margin-top:14px"><span>Danach: ${esc(after.join(' · ')||'–')}</span></div></section>`;
 }
 let wpSel=null;   // angetippter Wochentag (Datum JJJJ-MM-TT), nur im Speicher; null = heute
 function wpCard(){
   const head=`<section class="c wp" aria-label="Wochenplaner"><div class="ch"><b>Wochenplaner</b><span>KW ${isoWeek(now()).week}</span></div>`;
-  if(L.wpErr&&L.wpErr!=='login'&&!L.wp) return head+`<p style="margin:12px 0 0;color:#E5CB8E">Wochenplan nicht erreichbar (${esc(L.wpErr)}).</p></section>`;
-  if(!L.wp) return head+`<p style="margin:12px 0 0;color:#E5CB8E">${user?'lädt …':'Nach der Anmeldung siehst du hier euren Wochenplan.'}</p></section>`;
+  if(L.wpErr&&L.wpErr!=='login'&&!L.wp) return head+`<p style="margin:12px 0 0;color:#94A3B8">Wochenplan nicht erreichbar (${esc(L.wpErr)}).</p></section>`;
+  if(!L.wp) return head+`<p style="margin:12px 0 0;color:#94A3B8">${user?'lädt …':'Nach der Anmeldung siehst du hier euren Wochenplan.'}</p></section>`;
   const t0=now(), sd=wpSel&&wpSel!==today()?new Date(wpSel+'T12:00'):null, n=sd||t0, e=wpEntry(n), name=wpMealName(e), who={H:'Hendrik kocht',J:'Julia kocht'}[e?.chef]||'';
   const mon=new Date(t0);mon.setDate(t0.getDate()-((t0.getDay()+6)%7));
   const dl=!sd?'Heute':ymd(sd)===ymd(new Date(Date.now()+864e5))?'Morgen':`${DAYL[sd.getDay()]}, ${sd.getDate()}.${sd.getMonth()+1}.`;
   const wk=[0,1,2,3,4,5,6].map(i=>{const d=new Date(mon);d.setDate(mon.getDate()+i);const x=wpEntry(d),has=!!wpMealName(x)||!!(x&&x.mealId&&!(x.mealId in L.wpMeals)),cur=ymd(d)===today(),sel=sd&&ymd(d)===ymd(sd);
-    return `<button type="button" data-wpday="${ymd(d)}" aria-pressed="${!!(sel||(!sd&&cur))}" title="${esc(wpMealName(x)||'offen')}" style="background:${cur?'#FBBF24':has?'#45361A':'#1F180A'};color:${cur?'#1A1305':has?'#FDE68A':'#C9B27E'};font-weight:${cur||sel?700:400};box-shadow:${sel?'0 0 0 2px #FBBF24':has||cur?'none':'inset 0 0 0 1px #5A4620'}">${DAYS[d.getDay()]}<br>${has?esc(x.chef||'·'):'?'}</button>`}).join('');
+    return `<button type="button" data-wpday="${ymd(d)}" aria-pressed="${!!(sel||(!sd&&cur))}" title="${esc(wpMealName(x)||'offen')}" style="background:${cur?'#F1F5F9':has?'#1E293B':'transparent'};color:${cur?'#0F172A':has?'#E2E8F0':'#64748B'};font-weight:${cur||sel?700:400};box-shadow:${sel?'0 0 0 2px #34D399':has||cur?'none':'inset 0 0 0 1px #334155'}">${DAYS[d.getDay()]}<br>${has?esc(x.chef||'·'):'?'}</button>`}).join('');
   const items=L.shop?.items||[], open=items.filter(x=>!x.checked);
-  const shop=L.shop===undefined?'<small>lädt …</small>':!items.length?`<p style="margin:6px 0 0;font-size:14px;color:#E5CB8E">Für diese Woche gibt es noch keine Einkaufsliste – im Wochenplaner erzeugen.</p>`
-    :`<div style="margin-top:4px">${items.map((x,k)=>x.checked?'':`<label class="chk" style="border-top:1px solid #45361A"><input type="checkbox" data-shopi="${k}" data-shopn="${esc(x.name)}" style="accent-color:#FBBF24"><span style="flex:1">${x.menge>0?`<b>${esc(String(x.menge).replace('.',','))} ${esc(x.einheit||'')}</b> `:''}${esc(x.name)}${x.mealName?` <small>· ${esc(x.mealName)}</small>`:''}</span></label>`).join('')}</div>`;
+  const shop=L.shop===undefined?'<small>lädt …</small>':!items.length?`<p style="margin:6px 0 0;font-size:14px;color:#94A3B8">Für diese Woche gibt es noch keine Einkaufsliste – im Wochenplaner erzeugen.</p>`
+    :`<div style="margin-top:4px">${items.map((x,k)=>x.checked?'':`<label class="chk" style="border-top:1px solid #1E293B"><input type="checkbox" data-shopi="${k}" data-shopn="${esc(x.name)}" style="accent-color:#10B981"><span style="flex:1">${x.menge>0?`<b>${esc(String(x.menge).replace('.',','))} ${esc(x.einheit||'')}</b> `:''}${esc(x.name)}${x.mealName?` <small>· ${esc(x.mealName)}</small>`:''}</span></label>`).join('')}</div>`;
   return head+`<small style="display:block;font-size:14px;margin-top:12px">${name?dl+' · '+esc(who||'wer kocht, ist offen'):dl}</small><h2 style="margin:2px 0 0;font-size:26px;line-height:1.15">${esc(name||'Noch kein Gericht geplant')}</h2>
 <div class="wk">${wk}</div>
 <div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:20px"><b style="font-size:17px">Einkaufsliste</b><small>${items.length?open.length+' von '+items.length+' offen':''}</small></div>${shop}
-${L.wpErr==='login'?`<button class="btn" data-wplogin style="background:#45361A;color:#FDE68A">Zum Abhaken beim Wochenplaner anmelden</button>`:''}
-<div class="row2"><a class="btn" href="${WP_URL}" style="background:#FBBF24;color:#1A1305">Wochenplaner öffnen</a></div></section>`;
+${L.wpErr==='login'?`<button class="btn" data-wplogin style="background:#1E293B;color:#E2E8F0">Zum Abhaken beim Wochenplaner anmelden</button>`:''}
+<div class="row2"><a class="btn" href="${WP_URL}" style="background:var(--acc2);color:#fff">Wochenplaner öffnen</a></div></section>`;
 }
 function qvCard(p){
   const q=S.qv,s=qvSrc(),list=qvList(),sub={m:'5 Minuten zum Wachwerden',d:'Mittagspause',e:'Tagesabschluss'}[p];
   const n=qvToday(), head=`<div class="ch"><b>QuickVocab</b><span>${user&&L.qvStat?(n?`heute ${n} Karten`:sub):sub}</span></div>`;
   let body;
-  if(!user) body=`<div class="qvc"><div class="w" style="margin-top:8px;font-weight:500;font-size:15px;color:#CFC6EE">Anmelden (oben rechts), dann kommen hier deine Vokabeln aus QuickVocab.</div></div>`;
-  else if(!list||list.err) body=`<div class="qvc"><button class="pill" data-qv="src" title="Tippen: Sprache · lange drücken: Liste wählen">${esc(s.lbl)}</button><div class="w" style="font-weight:500;font-size:15px;color:#BDBDBD">${list?.err?'Liste nicht erreichbar ('+esc(list.err)+')':'lädt …'}</div><div class="ans hid"></div></div>`;
+  if(!user) body=`<div class="qvc"><div class="w" style="margin-top:8px;font-weight:500;font-size:15px;color:#94A3B8">Anmelden (oben rechts), dann kommen hier deine Vokabeln aus QuickVocab.</div></div>`;
+  else if(!list||list.err) body=`<div class="qvc"><button class="pill" data-qv="src" title="Tippen: Sprache · lange drücken: Liste wählen">${esc(s.lbl)}</button><div class="w" style="font-weight:500;font-size:15px;color:#94A3B8">${list?.err?'Liste nicht erreichbar ('+esc(list.err)+')':'lädt …'}</div><div class="ans hid"></div></div>`;
   else{
     const i=qvIdx(list),v=list[i],nn=list.length;
     body=`<div class="qvc"><button class="pill" data-qv="src" title="Tippen: Sprache · lange drücken: Liste wählen">${esc(s.lbl)}</button>
 ${v?`<div class="w">${esc(v.deutsch)}</div><div class="ans${q.sol?'':' hid'}" aria-hidden="${!q.sol}"><div class="s">${esc(v.fremdsprache)}</div>${v.beispiel?`<div class="ex">💬 ${esc(v.beispiel)}</div>`:''}</div>`
-   :`<div class="w" style="font-weight:500;font-size:15px;color:#BDBDBD">${L.qvErr==='permission-denied'?'Keine Berechtigung für QuickVocab-Daten':'Keine Vokabeln in dieser Liste'}</div>`}
+   :`<div class="w" style="font-weight:500;font-size:15px;color:#94A3B8">${L.qvErr==='permission-denied'?'Keine Berechtigung für QuickVocab-Daten':'Keine Vokabeln in dieser Liste'}</div>`}
 <div class="qvb"><button data-qv="rnd" aria-pressed="${q.rnd}" aria-label="Zufall">🎲</button><button data-qv="lst" aria-pressed="${!q.rnd}" aria-label="Liste">📋</button>${!s.hard&&v&&q.sol?`<button data-qv="owl" aria-label="Als schwierig merken">🦉</button>`:''}<span>${nn?`${i+1} / ${nn}`:''}</span><span style="flex:1"></span>
 <button data-qv="prev" aria-label="Zurück" ${nn?'':'disabled'}>&lt;</button><button data-qv="sol" aria-label="Lösung zeigen" ${v?'':'disabled'}>L</button><button data-qv="next" aria-label="Weiter" ${nn?'':'disabled'}>&gt;</button></div></div>`;
   }
   const en=qvToday('Englisch');
-  const extra=p==='e'&&user&&L.qvStat?`<a class="chk" href="${QV_URL}" style="background:#2E2648;border-radius:14px;padding:12px 14px;margin-top:10px;text-decoration:none;color:inherit"><span style="width:20px;text-align:center">${en?'✓':'○'}</span><span style="flex:1">Englisch · Spezialwortschatz</span><small style="color:${en?'#86EFAC':'#FDBA74'}">${en?en+' Karten heute':'heute offen'}</small></a>`:'';
+  const extra=p==='e'&&user&&L.qvStat?`<a class="chk" href="${QV_URL}" style="background:#1E293B;border-radius:14px;padding:12px 14px;margin-top:10px;text-decoration:none;color:inherit"><span style="width:20px;text-align:center">${en?'✓':'○'}</span><span style="flex:1">Englisch · Spezialwortschatz</span><small style="color:${en?'#34D399':'#FBBF24'}">${en?en+' Karten heute':'heute offen'}</small></a>`:'';
   return `<section class="c qv" aria-label="QuickVocab">${head}${body}
-<div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px"><small style="font-size:12px">${user&&list?(s.hard?'Deine ⚡-Liste aus QuickVocab':s.k==='Spanisch|'+QV_HENDRIK?'Neueste zuerst · lange drücken für Listen':'Lange auf die Liste drücken zum Wechseln'):''}</small><a href="${QV_URL}" style="font-size:12px;color:#C4B5FD">QuickVocab öffnen ›</a></div>${extra}</section>`;
+<div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px"><small style="font-size:12px">${user&&list?(s.hard?'Deine ⚡-Liste aus QuickVocab':s.k==='Spanisch|'+QV_HENDRIK?'Neueste zuerst · lange drücken für Listen':'Lange auf die Liste drücken zum Wechseln'):''}</small><a href="${QV_URL}" style="font-size:12px;color:#64748B">QuickVocab öffnen ›</a></div>${extra}</section>`;
 }
 function moreRows(p){
   const r=[], v=L.veh, n=now(), e=wpEntry(n), pk=L.dc?nextPickup():null;
-  if(p!=='m'&&v&&v.soc!=null) r.push(['#5EEAD4',`Enyaq · ${v.soc} % · ${v.rangeKm??'–'} km`,ENYAQ_URL]);
-  if(p==='d') r.push(['#86EFAC','Arbeitszeit · Feierabend '+azEnd(),'#']);
-  if(p!=='d'&&L.wp) r.push(['#FBBF24',`Wochenplaner · ${p==='e'?'morgen':'heute'}: ${wpMealName(p==='e'?wpEntry(new Date(Date.now()+864e5)):e)||'noch offen'}`,WP_URL]);
-  if(p==='m'&&pk) r.push(['#7DD3FC',`Müllplan · ${pk.types.map(x=>WASTE[x][0]).join(' + ')} ${fmtDM(pk.date)}`,DC_URL]);
-  if(p==='d'&&L.cal){const nx=calDay(0).find(e=>!e.allDay&&new Date(e.start)>now()); if(nx) r.push(['#C4B5FD',`Termin ${hm(new Date(nx.start))} · ${nx.title}`,'https://calendar.google.com/']);}
-  if(p==='d'&&L.dc){const k=dcOpen(0).length; r.push(['#7DD3FC',`Daily · ${k?k+' Erinnerung'+(k>1?'en':'')+' heute':'heute nichts fällig'}`,DC_URL]);}
+  if(p!=='m'&&v&&v.soc!=null) r.push(['#64748B',`Enyaq · ${v.soc} % · ${v.rangeKm??'–'} km`,ENYAQ_URL]);
+  if(p==='d') r.push(['#64748B','Arbeitszeit · Feierabend '+azEnd(),'#']);
+  if(p!=='d'&&L.wp) r.push(['#64748B',`Wochenplaner · ${p==='e'?'morgen':'heute'}: ${wpMealName(p==='e'?wpEntry(new Date(Date.now()+864e5)):e)||'noch offen'}`,WP_URL]);
+  if(p==='m'&&pk) r.push(['#64748B',`Müllplan · ${pk.types.map(x=>WASTE[x][0]).join(' + ')} ${fmtDM(pk.date)}`,DC_URL]);
+  if(p==='d'&&L.cal){const nx=calDay(0).find(e=>!e.allDay&&new Date(e.start)>now()); if(nx) r.push(['#64748B',`Termin ${hm(new Date(nx.start))} · ${nx.title}`,'https://calendar.google.com/']);}
+  if(p==='d'&&L.dc){const k=dcOpen(0).length; r.push(['#64748B',`Daily · ${k?k+' Erinnerung'+(k>1?'en':'')+' heute':'heute nichts fällig'}`,DC_URL]);}
   return r;
 }
 const WIDE=matchMedia('(min-width: 1100px) and (orientation: landscape)');
@@ -632,7 +632,7 @@ document.addEventListener('change',e=>{
 });
 function openSet(){
   acctRender();
-  $('trainFields').innerHTML=[1,2,3,4,5,6,0].map(d=>`<label style="display:flex;align-items:center;gap:10px;font-size:15px"><span style="width:92px;color:var(--mute)">${DAYL[d]}</span><input id="tr${d}" data-tr="${d}" value="${esc(S.train[d]||'')}" placeholder="Ruhetag" style="flex:1;height:44px;border-radius:12px;border:1px solid #2A3644;background:#0B1117;padding:0 12px;font-size:16px"></label>`).join('');
+  $('trainFields').innerHTML=[1,2,3,4,5,6,0].map(d=>`<label style="display:flex;align-items:center;gap:10px;font-size:15px"><span style="width:92px;color:var(--mute)">${DAYL[d]}</span><input id="tr${d}" data-tr="${d}" value="${esc(S.train[d]||'')}" placeholder="Ruhetag" style="flex:1;height:44px;border-radius:12px;border:1px solid #2A3644;background:#022C22;padding:0 12px;font-size:16px"></label>`).join('');
   const d=$('set');d.showModal?d.showModal():d.setAttribute('open','');
 }
 $('set').addEventListener('close',render);
