@@ -1,7 +1,7 @@
 /* Feed – Tages-Übersicht (PWA). Reines ES-Modul ohne Build-Schritt.
    Daten: Firebase-Projekt daily-companion-24975 (gleiches wie Daily Companion, QuickVocab, EnyaqStrom), Dokument feed/<uid>
    { train: {0..6: Text}, az: {day, start, wk}, updatedAt }. Lokal zusätzlich localStorage 'feed.v1' (sofort sichtbar, offline). */
-const APP_V = '2';
+const APP_V = '3';
 let fb = null, user = null;   // fb = { auth, db, fs: Firestore-Funktionen, au: Auth-Funktionen }
 
 async function fbInit() {
@@ -143,7 +143,7 @@ async function wpStart() {
 }
 const wpKey = d => { const { week, year } = isoWeek(d); return `${year}-KW${week}-${DAYL[d.getDay()]}`; };
 const wpEntry = d => (L.wp || {})[wpKey(d)] || null;
-function wpMealName(e) { if (!e) return ''; return (e.mealId && L.wpMeals[e.mealId]) || e.meal || ''; }
+function wpMealName(e) { if (!e) return ''; const n = String((e.mealId && L.wpMeals[e.mealId]) || e.meal || '').trim(); return /^[-–—.\s]*$/.test(n) ? '' : n; }   // „---“ = Platzhalter im Wochenplaner
 async function wpMealNames() {
   const ids = new Set(); for (let i = -1; i < 8; i++) { const e = wpEntry(new Date(Date.now() + i * 864e5)); if (e?.mealId && !(e.mealId in L.wpMeals)) ids.add(e.mealId); }
   for (const id of ids) { L.wpMeals[id] = ''; try { const sn = await fb.fs.getDoc(fb.fs.doc(wpFb.db, 'speisekammer', id)); L.wpMeals[id] = sn.exists() ? (sn.data().name || '') : ''; } catch (e) { } }
@@ -315,7 +315,7 @@ function wpCard(){
   if(!L.wp) return head+`<p style="margin:12px 0 0;color:#E5CB8E">${user?'lädt …':'Nach der Anmeldung siehst du hier euren Wochenplan.'}</p></section>`;
   const n=now(), e=wpEntry(n), name=wpMealName(e), who={H:'Hendrik kocht',J:'Julia kocht'}[e?.chef]||'';
   const mon=new Date(n);mon.setDate(n.getDate()-((n.getDay()+6)%7));
-  const wk=[0,1,2,3,4,5,6].map(i=>{const d=new Date(mon);d.setDate(mon.getDate()+i);const x=wpEntry(d),has=!!(x&&(x.meal||x.mealId)),cur=ymd(d)===today();
+  const wk=[0,1,2,3,4,5,6].map(i=>{const d=new Date(mon);d.setDate(mon.getDate()+i);const x=wpEntry(d),has=!!wpMealName(x)||!!(x&&x.mealId&&!(x.mealId in L.wpMeals)),cur=ymd(d)===today();
     return `<span title="${esc(wpMealName(x)||'offen')}" style="background:${cur?'#FBBF24':has?'#45361A':'#1F180A'};color:${cur?'#1A1305':has?'#FDE68A':'#C9B27E'};font-weight:${cur?700:400};${has||cur?'':'box-shadow:inset 0 0 0 1px #5A4620'}">${DAYS[d.getDay()]}<br>${has?esc(x.chef||'·'):'?'}</span>`}).join('');
   const items=L.shop?.items||[], open=items.filter(x=>!x.checked);
   const shop=L.shop===undefined?'<small>lädt …</small>':!items.length?`<p style="margin:6px 0 0;font-size:14px;color:#E5CB8E">Für diese Woche gibt es noch keine Einkaufsliste – im Wochenplaner erzeugen.</p>`
