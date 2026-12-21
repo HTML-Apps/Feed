@@ -1,7 +1,7 @@
 /* Feed – Tages-Übersicht (PWA). Reines ES-Modul ohne Build-Schritt.
    Daten: Firebase-Projekt daily-companion-24975 (gleiches wie Daily Companion, QuickVocab, EnyaqStrom), Dokument feed/<uid>
    { train: {0..6: Text}, az: {day, start, wk}, updatedAt }. Lokal zusätzlich localStorage 'feed.v1' (sofort sichtbar, offline). */
-const APP_V = '7';
+const APP_V = '8';
 let fb = null, user = null;   // fb = { auth, db, fs: Firestore-Funktionen, au: Auth-Funktionen }
 
 async function fbInit() {
@@ -28,7 +28,7 @@ async function fbInit() {
         if (d.train) S.train = { ...S.train, ...d.train };
         if (d.az && (!S.az.day || d.az.day >= S.az.day)) S.az = { ...S.az, ...d.az };
         save(); if (!document.querySelector('#azStart:focus, #trainFields input:focus')) render();
-        setStatus(sn.metadata.hasPendingWrites ? 'Wird gespeichert …' : '');
+        avSync(sn.metadata.hasPendingWrites);
       }, err => setStatus('Cloud: ' + (err.code === 'permission-denied' ? 'keine Berechtigung (Firestore-Regel für feed/ fehlt)' : err.message)));
     });
   } catch (e) { setStatus('Offline – Anmeldung gerade nicht möglich'); }
@@ -45,9 +45,17 @@ function setStatus(m) {
   const el = document.getElementById('status'); if (!el) return;
   el.textContent = statusMsg || (user ? '' : 'Nicht angemeldet · Tippe oben rechts auf das H');
 }
+/* Speicher-Anzeige am Profilbild statt Text */
+let avWas = false, avT = 0;
+function avSync(p) {
+  const av = document.getElementById('setBtn'); if (!av) return;
+  av.classList.toggle('sync', !!p);
+  if (avWas && !p) { av.classList.add('ok'); clearTimeout(avT); avT = setTimeout(() => av.classList.remove('ok'), 900); }
+  avWas = !!p;
+}
 function acctRender() {
   const el = document.getElementById('acct'), av = document.getElementById('setBtn'); if (!el) return;
-  if (av) { av.textContent = user ? (user.displayName || user.email || 'H').trim()[0].toUpperCase() : 'H'; av.style.boxShadow = user ? 'inset 0 0 0 2px #86EFAC' : 'none'; }
+  if (av) { av.textContent = user ? (user.displayName || user.email || 'H').trim()[0].toUpperCase() : 'H'; av.classList.toggle('pic', !!user); av.style.boxShadow = user ? 'inset 0 0 0 2px #86EFAC' : 'none'; }
   el.innerHTML = user
     ? `<div style="font-size:13px;color:var(--mute)">Angemeldet als</div><div style="font-weight:600;margin-top:2px;overflow-wrap:anywhere">${esc(user.email || user.displayName || 'Google-Konto')}</div><button type="button" id="logoutBtn" class="btn" style="background:#1C2631;color:var(--ink);height:44px">Abmelden</button>`
     : `<div style="font-size:14px;color:var(--mute)">Mit demselben Google-Konto wie Daily Companion und EnyaqStrom – dann gelten Training und Arbeitsbeginn auf allen Geräten.</div><button type="button" id="loginBtn" class="btn" style="background:#86EFAC;color:#06210F;height:44px">Mit Google anmelden</button>`;
@@ -74,7 +82,7 @@ const azStart=()=>S.az.day===today()?S.az.start:'';
 
 const now=()=>new Date();
 const autoP=()=>{const h=now().getHours();return h<11?'m':h<17?'d':'e'};
-const P=()=>S.p||autoP();
+const P=()=>{if(S.p&&S.pa&&S.pa!==today()+autoP()){S.p=null;save()}return S.p||autoP()};
 const hm=d=>d.toTimeString().slice(0,5);
 
 
@@ -473,7 +481,7 @@ function qvCard(p){
   else{
     const i=qvIdx(list),v=list[i],nn=list.length;
     body=`<div class="qvc"><button class="pill" data-qv="src" title="Liste wechseln">${s.lbl}</button>
-${v?`<div class="w">${esc(v.deutsch)}</div>${q.sol?`<div class="s">${esc(v.fremdsprache)}</div>${v.beispiel?`<div class="ex">💬 ${esc(v.beispiel)}</div>`:''}`:''}`
+${v?`<div class="w">${esc(v.deutsch)}</div><div class="ans${q.sol?'':' hid'}" aria-hidden="${!q.sol}"><div class="s">${esc(v.fremdsprache)}</div>${v.beispiel?`<div class="ex">💬 ${esc(v.beispiel)}</div>`:''}</div>`
    :`<div class="w" style="font-weight:500;font-size:15px;color:#BDBDBD">${L.qvErr==='permission-denied'?'Keine Berechtigung für QuickVocab-Daten':'Keine Vokabeln in dieser Liste'}</div>`}
 <div class="qvb"><button data-qv="rnd" aria-pressed="${q.rnd}" aria-label="Zufall">🎲</button><button data-qv="lst" aria-pressed="${!q.rnd}" aria-label="Liste">📋</button>${s.k==='neu'&&v&&q.sol?`<button data-qv="owl" aria-label="Als schwierig merken">🦉</button>`:''}<span>${nn?`${i+1} / ${nn}`:''}</span><span style="flex:1"></span>
 <button data-qv="prev" aria-label="Zurück" ${nn?'':'disabled'}>&lt;</button><button data-qv="sol" aria-label="Lösung zeigen" ${v?'':'disabled'}>L</button><button data-qv="next" aria-label="Weiter" ${nn?'':'disabled'}>&gt;</button></div></div>`;
@@ -498,7 +506,6 @@ function render(){
   $('date').textContent=`${DAYL[n.getDay()]}, ${n.getDate()}. ${n.toLocaleDateString('de-DE',{month:'long'})} · ${hm(n)}`;
   $('hello').textContent=(h<11?'Guten Morgen':h<17?'Mahlzeit':'Guten Abend')+', Hendrik';
   document.querySelectorAll('.seg button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.p===p));
-  $('focusLbl').innerHTML=`${S.p?'<button id="autoBtn" style="background:none;color:var(--mute);font-size:13px;text-decoration:underline">wieder automatisch</button>':''}`;
   $('feed').innerHTML=p==='m'?evCard(p)+azCard()+dcCard(p)+qvCard(p):p==='d'?wpCard()+qvCard(p):trashCard()+dcCard(p)+qvCard(p);
   const more=moreRows(p);
   $('more').innerHTML=more.length?`<nav class="more" aria-label="Weitere Apps">${more.map(([c,t,u])=>`<a href="${u}"><i style="background:${c}"></i><span>${esc(t)}</span><span aria-hidden="true" style="flex:none;color:var(--mute)">›</span></a>`).join('')}</nav>`:'';
@@ -508,8 +515,7 @@ function azEnd(){const st=azStart();if(!st)return 'noch offen';const [h,m]=st.sp
 document.addEventListener('click',e=>{
   const t=e.target.closest('button,a');if(!t)return;
   if(t.tagName==='A'&&t.getAttribute('href')==='#'){e.preventDefault();return}
-  if(t.dataset.p){S.p=t.dataset.p===autoP()?null:t.dataset.p}
-  else if(t.id==='autoBtn'){S.p=null}
+  if(t.dataset.p){S.p=t.dataset.p===autoP()?null:t.dataset.p;S.pa=today()+autoP()}
   else if(t.dataset.wk){S.az.wk=+t.dataset.wk;cloudSet({az:S.az})}
   else if('aznow' in t.dataset){S.az={...S.az,day:today(),start:hm(now())};cloudSet({az:S.az})}
   else if('vehref' in t.dataset){vehLoad(true);return}
@@ -566,7 +572,7 @@ window.addEventListener('pagehide', qvFlush);
 }
 function goSection(step) {
   const order = ['m', 'd', 'e'], i = order.indexOf(P()), n = order[i + step]; if (!n) return;
-  S.p = n === autoP() ? null : n; save(); render();
+  S.p = n === autoP() ? null : n; S.pa = today() + autoP(); save(); render();
   const f = document.getElementById('feed'); f.classList.remove('sl-l', 'sl-r'); void f.offsetWidth; f.classList.add(step > 0 ? 'sl-l' : 'sl-r');
   window.scrollTo({ top: 0 });
 }
