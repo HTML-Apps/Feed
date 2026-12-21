@@ -1,7 +1,7 @@
 /* Feed – Tages-Übersicht (PWA). Reines ES-Modul ohne Build-Schritt.
    Daten: Firebase-Projekt daily-companion-24975 (gleiches wie Daily Companion, QuickVocab, EnyaqStrom), Dokument feed/<uid>
    { train: {0..6: Text}, az: {day, start, wk}, updatedAt }. Lokal zusätzlich localStorage 'feed.v1' (sofort sichtbar, offline). */
-const APP_V = '1';
+const APP_V = '2';
 let fb = null, user = null;   // fb = { auth, db, fs: Firestore-Funktionen, au: Auth-Funktionen }
 
 async function fbInit() {
@@ -19,9 +19,10 @@ async function fbInit() {
     fb = { auth, db, fs, au };
     let unsub = null;
     au.onAuthStateChanged(auth, u => {
-      user = u; if (unsub) { unsub(); unsub = null; }
+      user = u; if (unsub) { unsub(); unsub = null; } liveStop();
       acctRender(); setStatus();
       if (!u) return;
+      liveStart(u);
       unsub = fs.onSnapshot(fs.doc(db, 'feed', u.uid), sn => {
         const d = sn.data(); if (!d) { cloudSet({ train: S.train, az: S.az }); return; }   // erstes Anmelden: lokalen Stand hochladen
         if (d.train) S.train = { ...S.train, ...d.train };
@@ -65,7 +66,7 @@ const DAYS=['So','Mo','Di','Mi','Do','Fr','Sa'],DAYL=['Sonntag','Montag','Dienst
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const VOC={es:[['despertarse','aufwachen','Me despierto a las seis.'],['la receta','das Rezept','Esta receta es fácil.'],['el contenedor','die Tonne','Saca el contenedor esta noche.'],['hacer (hago, haces, hecho)','machen, tun',''],['la cita','der Termin','Tengo una cita a las tres.'],['cargar','laden','El coche está cargando.'],['el hielo','das Eis','Hay hielo en el parabrisas.'],['la compra','der Einkauf','Hago la compra al mediodía.']],
 en:[['lead time','Durchlaufzeit, Vorlaufzeit',''],['bill of materials','Stückliste',''],['work order','Fertigungsauftrag',''],['throughput','Durchsatz',''],['shortage','Fehlteil, Engpass','']]};
-const DEF={p:null,az:{day:'',start:'',wk:35},train:{},shop:{},rem:{r3:true},trash:false,qv:{lang:'es',i:0,sol:false,rnd:false},en:false};
+const DEF={p:null,az:{day:'',start:'',wk:35},train:{},qv:{lang:'es',i:0,sol:false,rnd:false},en:false};
 let S;
 try{S=Object.assign(structuredClone(DEF),JSON.parse(localStorage.getItem('feed.v1')||'{}'))}catch(e){S=structuredClone(DEF)}
 const save=()=>{try{localStorage.setItem('feed.v1',JSON.stringify(S))}catch(e){}};
@@ -77,8 +78,154 @@ const autoP=()=>{const h=now().getHours();return h<11?'m':h<17?'d':'e'};
 const P=()=>S.p||autoP();
 const hm=d=>d.toTimeString().slice(0,5);
 
-const SHOP=[['s1','Hähnchenbrust','für heute Abend'],['s2','Paprika, 3 Stück','für heute Abend'],['s3','Reis','Mittwoch'],['s4','Haferflocken','Vorrat'],['s5','Milch','Vorrat']];
-const REM=[['r1','Geschenk für Papa abholen','heute'],['r2','Nebenkosten-Belege sortieren','diese Woche'],['r3','Ausgaben eingetragen','heute']];
+
+/* ===================== Etappe 2: echte Daten =====================
+   L = Live-Daten aus den Apps (nur im Speicher; Fahrzeug + Wetter zusätzlich kurz in localStorage, damit der Start sofort etwas zeigt)
+   - Daily Companion: userSettings/<uid> { reminders: [{id,title,due 'JJJJ-MM-TTTHH:MM',repeat,interval,anchorDay,done,doneAt,snoozeUntil,lastDoneAt}], waste, wastePlans }
+   - EnyaqStrom: enyaqStrom/<uid>/reminders (nur lesen), Fahrzeugstatus über https://enyaqstromapp.vercel.app/api/vehicle (Firebase-Token, CORS dort freigegeben)
+   - Wochenplaner (alte Version, eigenes Firebase-Projekt wochenplan-957ec): planung/wochenplan2026 { 'JJJJ-KWnn-Wochentag': {meal, mealId, chef H|J} },
+     speisekammer/<mealId>.name, einkaufslisten/list-2026-KWnn-all { items: [{name, menge, einheit, mealName, checked}] } */
+const L = { dc: null, evRem: null, veh: null, vehErr: '', wx: null, wp: null, wpMeals: {}, shop: undefined, wpErr: '' };
+try { const c = JSON.parse(localStorage.getItem('feed.cache') || '{}'); if (c.veh) L.veh = c.veh; if (c.wx && Date.now() - c.wx.t < 3 * 36e5) L.wx = c.wx; } catch (e) { }
+const cacheSave = () => { try { localStorage.setItem('feed.cache', JSON.stringify({ veh: L.veh, wx: L.wx })) } catch (e) { } };
+let liveUnsubs = [], wpFb = null, rerenderT = 0;
+const rerender = () => { clearTimeout(rerenderT); rerenderT = setTimeout(() => { if (!document.querySelector('#azStart:focus, #trainFields input:focus')) render(); }, 60); };
+const ENYAQ_URL = 'https://enyaqstromapp.vercel.app/', DC_URL = 'https://html-apps.github.io/DailyCompanion/', WP_URL = 'https://html-apps.github.io/Wochenplan/', QV_URL = 'https://html-apps.github.io/QuickVocab/';
+
+function liveStop() { liveUnsubs.forEach(f => { try { f() } catch (e) { } }); liveUnsubs = []; L.dc = null; L.evRem = null; }
+function liveStart(u) {
+  const { fs, db } = fb;
+  liveUnsubs.push(fs.onSnapshot(fs.doc(db, 'userSettings', u.uid), sn => { L.dc = sn.data() || {}; rerender(); }, err => { L.dc = { err: err.code }; rerender(); }));
+  liveUnsubs.push(fs.onSnapshot(fs.collection(db, 'enyaqStrom', u.uid, 'reminders'), sn => { L.evRem = sn.docs.map(d => d.data()); rerender(); }, () => { L.evRem = []; }));
+  vehLoad(); wpStart();
+}
+/* Fahrzeug: höchstens alle 10 Min. neu (Škoda-API-Limit 20/h, EnyaqStrom puffert 60 s) */
+async function vehLoad(force) {
+  if (!user) return;
+  if (!force && L.veh && Date.now() - (L.veh._t || 0) < 10 * 6e4) { wxLoad(); return; }
+  try {
+    const r = await fetch(ENYAQ_URL + 'api/vehicle', { headers: { Authorization: 'Bearer ' + await user.getIdToken() } });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok && j.soc != null) { L.veh = { ...j, _t: Date.now() }; L.vehErr = ''; cacheSave(); }
+    else L.vehErr = j.error || ('Fehler ' + r.status);
+  } catch (e) { L.vehErr = 'nicht erreichbar'; }
+  wxLoad(); rerender();
+}
+/* Wetter (Open-Meteo, ohne Schlüssel): Parkposition des Autos, sonst Neunkirchen; stündlich */
+async function wxLoad() {
+  if (L.wx && Date.now() - L.wx.t < 36e5) return;
+  const lat = L.veh?.park?.lat ?? 49.35, lon = L.veh?.park?.lon ?? 7.18;
+  try {
+    const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(2)}&longitude=${lon.toFixed(2)}&current=temperature_2m&hourly=temperature_2m&forecast_days=2&timezone=Europe%2FBerlin`);
+    const j = await r.json(); const H = j.hourly || {};
+    const pick = (day, h0, h1) => { const v = []; (H.time || []).forEach((t, i) => { if (t.startsWith(day) && +t.slice(11, 13) >= h0 && +t.slice(11, 13) <= h1) v.push(H.temperature_2m[i]); }); return v.length ? Math.min(...v) : null; };
+    const t0 = today(), t1 = ymd(new Date(Date.now() + 864e5));
+    L.wx = { t: Date.now(), now: j.current?.temperature_2m ?? null, mornToday: pick(t0, 5, 9), mornTomorrow: pick(t1, 5, 9) };
+    cacheSave(); rerender();
+  } catch (e) { }
+}
+const ymd = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+const isoWeek = date => { const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate())); d.setUTCDate(d.getUTCDate() + 4 - (d.getUTCDay() || 7)); const ys = new Date(Date.UTC(d.getUTCFullYear(), 0, 1)); return { week: Math.ceil(((d - ys) / 864e5 + 1) / 7), year: d.getUTCFullYear() }; };
+const fmtDM = iso => { const [y, m, d] = iso.split('-'); return `${+d}.${+m}.`; };
+
+/* ---------- Wochenplaner (alte Version) ---------- */
+async function wpStart() {
+  try {
+    if (!wpFb) {
+      const [{ initializeApp }, au] = await Promise.all([import('https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js'), import('https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js')]);
+      const app = initializeApp({ apiKey: "AIzaSyCdK5VgOqwS2qZCcL0dzjEX6l21YxTkDM8", authDomain: "wochenplan-957ec.firebaseapp.com", projectId: "wochenplan-957ec", storageBucket: "wochenplan-957ec.firebasestorage.app", messagingSenderId: "662198750456", appId: "1:662198750456:web:31d9a7f2f6e21efa7f7f0d" }, 'wochenplan');
+      wpFb = { db: fb.fs.getFirestore(app), auth: au.getAuth(app), au };
+    }
+    const { fs } = fb, db = wpFb.db, { week } = isoWeek(now());
+    liveUnsubs.push(fs.onSnapshot(fs.doc(db, 'planung', 'wochenplan2026'), sn => { L.wp = sn.data() || {}; L.wpErr = ''; wpMealNames(); rerender(); }, err => { L.wpErr = err.code; rerender(); }));
+    liveUnsubs.push(fs.onSnapshot(fs.doc(db, 'einkaufslisten', `list-2026-KW${week}-all`), sn => { L.shop = sn.exists() ? sn.data() : null; rerender(); }, () => { L.shop = null; }));
+  } catch (e) { L.wpErr = 'nicht erreichbar'; rerender(); }
+}
+const wpKey = d => { const { week, year } = isoWeek(d); return `${year}-KW${week}-${DAYL[d.getDay()]}`; };
+const wpEntry = d => (L.wp || {})[wpKey(d)] || null;
+function wpMealName(e) { if (!e) return ''; return (e.mealId && L.wpMeals[e.mealId]) || e.meal || ''; }
+async function wpMealNames() {
+  const ids = new Set(); for (let i = -1; i < 8; i++) { const e = wpEntry(new Date(Date.now() + i * 864e5)); if (e?.mealId && !(e.mealId in L.wpMeals)) ids.add(e.mealId); }
+  for (const id of ids) { L.wpMeals[id] = ''; try { const sn = await fb.fs.getDoc(fb.fs.doc(wpFb.db, 'speisekammer', id)); L.wpMeals[id] = sn.exists() ? (sn.data().name || '') : ''; } catch (e) { } }
+  if (ids.size) rerender();
+}
+/* Einkaufsliste abhaken wie im Wochenplaner (Transaktion, danach gleich sortieren); braucht dort ggf. eine Anmeldung */
+async function shopToggle(idx, name) {
+  const { fs } = fb, { week } = isoWeek(now()), ref = fs.doc(wpFb.db, 'einkaufslisten', `list-2026-KW${week}-all`);
+  try {
+    await fs.runTransaction(wpFb.db, async tx => {
+      const sn = await tx.get(ref); if (!sn.exists()) return;
+      const items = sn.data().items || []; const it = items[idx] && items[idx].name === name ? items[idx] : items.find(x => x.name === name); if (!it) return;
+      it.checked = !it.checked;
+      items.sort((a, b) => (a.mealName && b.mealName) ? (a.mealName === b.mealName ? a.checked - b.checked : a.mealName.localeCompare(b.mealName)) : a.checked - b.checked);
+      tx.update(ref, { items, updatedAt: Date.now() });
+    });
+  } catch (err) {
+    if (err.code === 'permission-denied' && !wpFb.auth.currentUser) { L.wpErr = 'login'; rerender(); }
+    else setStatus('Einkaufsliste: ' + err.message);
+  }
+}
+
+/* ---------- Daily Companion: Erinnerungen + Müllplan ---------- */
+const parseDue = str => { const [dp, tp = '00:00'] = String(str).split('T'); const [y, m, d] = dp.split('-').map(Number); const [h, mi] = tp.split(':').map(Number); return new Date(y, m - 1, d, h || 0, mi || 0); };
+const toDue = d => `${ymd(d)}T${hm(d)}`;
+function nextOccurrence(rem) {        // wie im Daily Companion
+  const n = new Date(); let d = parseDue(rem.due); const anchor = rem.anchorDay || d.getDate(); let g = 0;
+  do {
+    if (rem.repeat === 'daily') d.setDate(d.getDate() + 1);
+    else if (rem.repeat === 'ndays') d.setDate(d.getDate() + (parseInt(rem.interval) || 2));
+    else if (rem.repeat === 'weekly') d.setDate(d.getDate() + 7);
+    else if (rem.repeat === 'nweeks') d.setDate(d.getDate() + 7 * (parseInt(rem.interval) || 2));
+    else if (rem.repeat === 'monthly') { const y = d.getFullYear(), m = d.getMonth() + 1; d = new Date(y, m, Math.min(anchor, new Date(y, m + 1, 0).getDate()), d.getHours(), d.getMinutes()); }
+    else if (rem.repeat === 'monthEnd') d = new Date(d.getFullYear(), d.getMonth() + 2, 0, d.getHours(), d.getMinutes());
+    else return null;
+    g++;
+  } while (d <= n && g < 2000);
+  return d;
+}
+/* Erledigt markieren wie markReminderDone im Daily Companion – als Transaktion auf userSettings, damit nichts anderes überschrieben wird */
+async function dcDone(id) {
+  if (!fb || !user) return;
+  const { fs, db } = fb, ref = fs.doc(db, 'userSettings', user.uid);
+  try {
+    await fs.runTransaction(db, async tx => {
+      const sn = await tx.get(ref), list = (sn.data()?.reminders || []).map(r => ({ ...r })), rem = list.find(r => r.id === id); if (!rem) return;
+      if (rem.repeat === 'once' || !rem.repeat) { rem.done = true; rem.doneAt = new Date().toISOString(); }
+      else { rem.due = toDue(nextOccurrence(rem)); rem.lastDoneAt = new Date().toISOString(); }
+      rem.snoozeUntil = null;
+      tx.set(ref, { reminders: list }, { merge: true });
+    });
+  } catch (err) { setStatus('Erinnerung: ' + (err.code === 'permission-denied' ? 'keine Berechtigung' : err.message)); }
+}
+const dcRems = () => (L.dc?.reminders || []).filter(r => r && r.due);
+/** offene Erinnerungen bis Ende des Tages (dayOff 0 = heute, 1 = morgen), ohne Müll */
+function dcOpen(dayOff) {
+  const end = new Date(); end.setHours(23, 59, 59, 999); end.setDate(end.getDate() + dayOff);
+  const start = new Date(); start.setHours(0, 0, 0, 0); start.setDate(start.getDate() + dayOff);
+  return dcRems().filter(r => !r.done && !String(r.id).startsWith('waste-') && parseDue(r.due) <= end && (dayOff === 0 || parseDue(r.due) >= start))
+    .sort((a, b) => parseDue(a.due) - parseDue(b.due));
+}
+const WASTE_PLAN_2026 = '0102:IJK:r::;0103:LMN:r::;0105:ABC:b:1:;0106:DEF:b:2:;0107:GH:b:3:;0108:IJK:b:4:;0109:LMN:b::;0112:ABC:r::;0113:DEF:r::1;0114:GH:r:5:;0115:IJK:r::2;0116:LMN:r::3;0119:ABC:b:1:;0120:DEF:b:2:;0121:GH:b:3:;0122:IJK:b:4:;0123:LMN:b::6;0126:ABC:r::4;0127:DEF:r::5;0128:GH:r:5:;0129:IJK:r::;0130:LMN:r::;0202:ABC:b:1:;0203:DEF:b:2:;0204:GH:b:3:;0205:IJK:b:4:;0206:LMN:b::;0209:ABC:r::;0210:DEF:r::1;0211:GH:r:5:;0212:IJK:r::2;0213:LMN:r::3;0216:::1:;0217:ABCDEF:r:2:;0218:GH:b:3:;0219:IJK:b:4:;0220:LMN:b::6;0223:ABC:r::4;0224:DEF:r::5;0225:GH:r:5:;0226:IJK:r::;0227:LMN:r::;0302:ABC:b:1:;0303:DEF:b:2:;0304:GH:b:3:;0305:IJK:b:4:;0306:LMN:b::;0309:ABC:r::;0310:DEF:r::1;0311:GH:r:5:;0312:IJK:r::2;0313:LMN:r::3;0316:ABC:b:1:;0317:DEF:b:2:;0318:GH:b:3:;0319:IJK:b:4:;0320:LMN:b::6;0323:ABC:r::4;0324:DEF:r::5;0325:GH:r:5:;0326:IJK:r::;0327:LMN:r::;0330:ABC:b:1:;0331:DEF:b:2:;0401:GH:b:3:;0402:IJKLMN:b:4:;0407:ABC:r::;0408:DEF:r::1;0409:GH:r:5:;0410:IJK:r::2;0411:LMN:r::3;0413:ABC:b:1:;0414:DEF:b:2:;0415:GH:b:3:;0416:IJK:b:4:;0417:LMN:b::6;0420:ABC:r::4;0421:DEF:r::5;0422:GH:r:5:;0423:IJK:r::;0424:LMN:r::;0427:ABC:b:1:;0428:DEF:b:2:;0429:GH:b:3:;0430:IJKLMN:b:4:;0504:ABC:r::;0505:DEF:r::1;0506:GH:r:5:;0507:IJK:r::2;0508:LMN:r::3;0511:ABC:b:1:;0512:DEF:b:2:;0513:GHIJK:b:3:;0515:LMN:b:4:;0516::::6;0518:ABC:r::4;0519:DEF:r::5;0520:GH:r:5:;0521:IJK:r::;0522:LMN:r::;0526:ABCDEF:r:1:;0527:GH:b:2:;0528:IJK:b:3:;0529:LMN:b:4:;0601:ABC:r::;0602:DEF:r::1;0603:GH:r:5:;0605:IJK:r::2;0606:LMN:r::3;0608:ABC:b:1:;0609:DEF:b:2:;0610:GH:b:3:;0611:IJKLMN:b:4:;0612::::6;0615:ABC:r::4;0616:DEF:r::5;0617:GH:r:5:;0618:IJK:r::;0619:LMN:r::;0622:ABC:b:1:;0623:DEF:b:2:;0624:GH:b:3:;0625:IJK:b:4:;0626:LMN:b::;0629:ABC:r::;0630:DEF:r::1;0701:GH:r:5:;0702:IJK:r::2;0703:LMN:r::3;0706:ABC:b:1:;0707:DEF:b:2:;0708:GH:b:3:;0709:IJK:b:4:;0710:LMN:b::6;0713:ABC:r::4;0714:DEF:r::5;0715:GH:r:5:;0716:IJK:r::;0717:LMN:r::;0720:ABC:b:1:;0721:DEF:b:2:;0722:GH:b:3:;0723:IJK:b:4:;0724:LMN:b::;0727:ABC:r::;0728:DEF:r::1;0729:GH:r:5:;0730:IJK:r::2;0731:LMN:r::3;0803:ABC:b:1:;0804:DEF:b:2:;0805:GH:b:3:;0806:IJK:b:4:;0807:LMN:b::6;0810:ABC:r::4;0811:DEF:r::5;0812:GH:r:5:;0813:IJK:r::;0814:LMN:r::;0817:ABC:b:1:;0818:DEF:b:2:;0819:GH:b:3:;0820:IJK:b:4:;0821:LMN:b::;0824:ABC:r::;0825:DEF:r::1;0826:GH:r:5:;0827:IJK:r::2;0828:LMN:r::3;0831:ABC:b:1:;0901:DEF:b:2:;0902:GH:b:3:;0903:IJK:b:4:;0904:LMN:b::6;0907:ABC:r::4;0908:DEF:r::5;0909:GH:r:5:;0910:IJK:r::;0911:LMN:r::;0914:ABC:b:1:;0915:DEF:b:2:;0916:GH:b:3:;0917:IJK:b:4:;0918:LMN:b::;0921:ABC:r::;0922:DEF:r::1;0923:GH:r:5:;0924:IJK:r::2;0925:LMN:r::3;0928:ABC:b:1:;0929:DEF:b:2:;0930:GH:b:3:;1001:IJK:b:4:;1002:LMN:b::6;1005:ABC:r::4;1006:DEF:r::5;1007:GH:r:5:;1008:IJK:r::;1009:LMN:r::;1012:ABC:b:1:;1013:DEF:b:2:;1014:GH:b:3:;1015:IJK:b:4:;1016:LMN:b::;1019:ABC:r::;1020:DEF:r::1;1021:GH:r:5:;1022:IJK:r::2;1023:LMN:r::3;1026:ABC:b:1:;1027:DEF:b:2:;1028:GH:b:3:;1029:IJK:b:4:;1030:LMN:b::6;1102:ABC:r::4;1103:DEF:r::5;1104:GH:r:5:;1105:IJK:r::;1106:LMN:r::;1109:ABC:b:1:;1110:DEF:b:2:;1111:GH:b:3:;1112:IJK:b:4:;1113:LMN:b::;1116:ABC:r::;1117:DEF:r::1;1118:GH:r:5:;1119:IJK:r::2;1120:LMN:r::3;1123:ABC:b:1:;1124:DEF:b:2:;1125:GH:b:3:;1126:IJK:b:4:;1127:LMN:b::6;1130:ABC:r::4;1201:DEF:r::5;1202:GH:r:5:;1203:IJK:r::;1204:LMN:r::;1207:ABC:b:1:;1208:DEF:b:2:;1209:GH:b:3:;1210:IJK:b:4:;1211:LMN:b::;1214:ABC:r::;1215:DEF:r::1;1216:GH:r:5:;1217:IJK:r::2;1218:LMN:r:1:3;1221:ABC:b:2:;1222:DEF:b:3:;1223:GH:b:4:;1224:IJKLMN:b::6;1228:ABC:r::4;1229:DEF:r::5;1230:GH:r:5:;1231:IJK:r::'
+;
+const WASTE = { rest: ['Restabfall', '#A3A3B8'], bio: ['Biogut', '#6CBF3A'], wert: ['Wertstoffe', '#F5C518'], papier: ['Papier', '#2F8FE8'] };
+function wastePickups() {
+  const w = L.dc?.waste || {}, zones = { rest: 'K', wert: 1, papier: 6, ...(w.zones || {}) }, plans = { '2026': WASTE_PLAN_2026, ...(L.dc?.wastePlans || {}) }, out = [];
+  Object.entries(plans).forEach(([y, str]) => String(str || '').split(';').forEach(part => {
+    const [md, letters = '', bin, wert = '', pap = ''] = part.split(':'); if (!md || md.length !== 4) return;
+    const t = [], z = String(zones.rest || '').toUpperCase();
+    if (z && letters.includes(z)) { if (bin === 'r') t.push('rest'); if (bin === 'b' && w.bio) t.push('bio'); }
+    if (wert.split('').map(Number).includes(parseInt(zones.wert))) t.push('wert');
+    if (pap.split('').map(Number).includes(parseInt(zones.papier))) t.push('papier');
+    if (t.length) out.push({ date: `${y}-${md.slice(0, 2)}-${md.slice(2)}`, types: t });
+  }));
+  return out.sort((a, b) => a.date.localeCompare(b.date));
+}
+function isDutyMonth(ym) {
+  const d = L.dc?.waste?.duty; if (!d || !d.next) return false; const every = Math.max(1, parseInt(d.every) || 7);
+  const mi = s => { const [y, m] = s.split('-').map(Number); return y * 12 + m - 1; }, diff = mi(ym) - mi(d.next);
+  return ((diff % every) + every) % every === 0;
+}
+
 const CAL_TODAY=[['08:30','#7DD3FC','SE-Team Tankventil'],['13:00','#FBBF24','Abstimmung Lieferungen'],['18:30','#C4B5FD','Friseur']];
 const CAL_TMR=[['07:30','#7DD3FC','Frühbesprechung'],['16:00','#FBBF24','Paket abholen']];
 
@@ -100,44 +247,84 @@ function azCard(){
 </section>`;
 }
 function evCard(p){
-  const soc=p==='m'?74:p==='d'?68:61,km=Math.round(soc*3.88);
-  const top=p==='m'?`<div class="wx tile"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#7DD3FC" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 2v20M5 6l14 12M5 18L19 6"/></svg><div style="flex:1"><b style="font-size:15px">−3 °C · Scheibe wohl vereist</b><small>15 Min. vorklimatisieren</small></div></div>`:'';
-  return `<section class="c ev" aria-label="EnyaqStrom"><div class="ch"><b>EnyaqStrom <span class="ex-tag">Beispiel</span></b><span>${p==='m'?'Abfahrt ca. 07:15':'vor 12 min'}</span></div>
-<div style="display:flex;align-items:baseline;gap:10px;margin-top:12px"><span class="num big">${soc} %</span><small style="font-size:17px">${km} km</small></div>
-<div class="bar" style="background:#0B1F1C"><i style="width:${soc}%;background:var(--ev)"></i></div>${top}
-<div class="g2"><div class="tile"><small>Prognose heute</small><b>22,1 kWh/100</b></div><div class="tile"><small>Erinnerung</small><b style="color:#FDBA74">Wischwasser</b></div></div>
-<a class="btn" href="#" style="background:var(--ev);color:#06211D">Jetzt vorklimatisieren</a></section>`;
+  const v=L.veh, sub=v?.capturedAt?('Stand '+hm(new Date(v.capturedAt))):'';
+  if(!user) return `<section class="c ev" aria-label="EnyaqStrom"><div class="ch"><b>EnyaqStrom</b></div><p style="margin:12px 0 0;color:#A7D8CF">Nach der Anmeldung siehst du hier Akku, Reichweite und fällige Erinnerungen.</p></section>`;
+  const soc=v?.soc, km=v?.rangeKm;
+  const charging=v&&/CHARGING$/.test(v.chargeState||'')&&v.chargeState!=='READY_FOR_CHARGING';
+  const t=p==='m'?L.wx?.mornToday:L.wx?.mornTomorrow, cold=t!=null&&t<=1;
+  const wx=(p==='m'||p==='e')&&L.wx?`<div class="wx tile"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="${cold?'#7DD3FC':'#A7D8CF'}" stroke-width="2" stroke-linecap="round" aria-hidden="true">${cold?'<path d="M12 2v20M5 6l14 12M5 18L19 6"/>':'<path d="M14 14.8V4a2 2 0 1 0-4 0v10.8a4 4 0 1 0 4 0z"/>'}</svg><div style="flex:1"><b style="font-size:15px">${p==='m'?'Jetzt':'Morgen früh'} ${fmtT(p==='m'?L.wx.now:t)}${cold?' · Scheibe wohl vereist':''}</b><small>${cold?(p==='m'?'Vorklimatisieren lohnt sich':'Morgen früh vorklimatisieren'):'kein Frost erwartet'}</small></div></div>`:'';
+  const rems=evRemOpen(), r0=rems[0];
+  const remTile=`<div class="tile"><small>Erinnerung</small><b style="color:${r0?(r0.s==='over'?'#FDBA74':'#E7EDF3'):'#86EFAC'};display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${r0?esc(r0.r.title):'nichts fällig'}</b></div>`;
+  const second=charging?`<div class="tile"><small>Lädt gerade</small><b>${v.chargePowerKw?String(v.chargePowerKw).replace('.',',')+' kW':'ja'}${v.fullAt?' · voll '+hm(new Date(v.fullAt)):''}</b></div>`
+    :`<div class="tile"><small>${v?.locked==='NO'||v?.doorsLocked==='NO'?'Achtung':'Ladeziel'}</small><b style="${v?.locked==='NO'||v?.doorsLocked==='NO'?'color:#FDBA74':''}">${v?.locked==='NO'||v?.doorsLocked==='NO'?'nicht abgeschlossen':(v?.targetSoc!=null?v.targetSoc+' %':'–')}</b></div>`;
+  return `<section class="c ev" aria-label="EnyaqStrom"><div class="ch"><b>EnyaqStrom</b><span>${esc(sub||L.vehErr||'lädt …')}</span></div>
+<div style="display:flex;align-items:baseline;gap:10px;margin-top:12px"><span class="num big">${soc!=null?soc+' %':'–'}</span><small style="font-size:17px">${km!=null?km+' km':''}</small></div>
+<div class="bar" style="background:#0B1F1C"><i style="width:${soc||0}%;background:var(--ev)"></i></div>${wx}
+<div class="g2">${second}${remTile}</div>
+<div class="row2"><a class="btn" href="${ENYAQ_URL}" style="background:var(--ev);color:#06211D">EnyaqStrom öffnen</a><button class="btn" data-vehref style="background:#0B1F1C;color:#CCFBF1;flex:0 0 120px">Aktualisieren</button></div></section>`;
+}
+const fmtT=t=>t==null?'':(Math.round(t*10)/10).toString().replace('.',',').replace('-','−')+' °C';
+function evRemOpen(){
+  const km=L.veh?.odometerKm, t0=new Date();t0.setHours(0,0,0,0);
+  return (L.evRem||[]).filter(r=>r&&!r.doneAt&&r.title&&(r.dueDate||r.dueKm)).map(r=>{
+    const dl=r.dueDate?Math.round((new Date(r.dueDate+'T00:00')-t0)/864e5):null, kl=r.dueKm>0&&km!=null?r.dueKm-km:null;
+    const s=(dl!=null&&dl<=0)||(kl!=null&&kl<=0)?'over':(dl!=null&&dl<=14)||(kl!=null&&kl<=500)?'soon':'ok';
+    return {r,s,dl:dl??9999};}).filter(x=>x.s!=='ok').sort((a,b)=>(a.s===b.s?0:a.s==='over'?-1:1)||a.dl-b.dl);
 }
 function trainTile(note){
   const d=now().getDay();
   return `<div class="wx tile" style="margin-top:12px"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#7DD3FC" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 7v10M18 7v10M3 9v6M21 9v6M6 12h12"/></svg><div style="flex:1"><small>Training heute · ${DAYL[d]}</small><b style="font-size:18px">${esc(S.train[d]||'Kein Training eingetragen')}</b><small style="${S.train[d]?note[1]:''}">${S.train[d]?note[0]:'Festlegen über das H oben rechts'}</small></div></div>`;
 }
 const calList=(t,list)=>`<div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:16px"><b style="font-size:17px">${t}</b><small>Google Kalender</small></div><div style="margin-top:6px">${list.map(([a,c,x])=>`<div class="cal"><span>${a}</span><i style="background:${c}"></i><span>${esc(x)}</span></div>`).join('')}</div>`;
-function dcCard(p){
-  if(p==='m') return `<section class="c dc" aria-label="Daily Companion"><div class="ch"><b>Daily Companion</b><span>${DAYL[now().getDay()]}</span></div>${trainTile(['aus deinem Wochenplan',''])}${calList('Termine heute <span class="ex-tag">Beispiel</span>',CAL_TODAY)}<a class="btn" href="#" style="background:var(--dc);color:#0B1117">Training starten</a></section>`;
-  const open=REM.filter(r=>!S.rem[r[0]]).length;
-  return `<section class="c dc" aria-label="Daily Companion"><div class="ch"><b>Daily Companion</b><span>${open} offen</span></div>
-<b style="display:block;font-size:17px;margin-top:12px">Erinnerungen <span class="ex-tag">Beispiel</span></b>
-<div style="display:flex;flex-direction:column;gap:6px;margin-top:8px">${REM.map(([id,t,w])=>`<label class="chk tile ${S.rem[id]?'done':''}"><input type="checkbox" data-rem="${id}" ${S.rem[id]?'checked':''} style="accent-color:#7DD3FC"><span style="flex:1">${esc(t)}</span><small>${w}</small></label>`).join('')}</div>
-${trainTile(S.rem.tr?['erledigt','color:#86EFAC']:['noch nicht erledigt','color:#FDBA74'])}
-${calList('Termine morgen <span class="ex-tag">Beispiel</span>',CAL_TMR)}<a class="btn" href="#" style="background:#16324A;color:#E0F2FE">Tagebuch öffnen</a></section>`;
+function remList(list,empty){
+  if(!user) return `<p style="margin:8px 0 0;font-size:14px;color:#A8CBE0">Nach der Anmeldung erscheinen hier deine Erinnerungen.</p>`;
+  if(!L.dc) return `<p style="margin:8px 0 0;font-size:14px;color:#A8CBE0">lädt …</p>`;
+  if(!list.length) return `<p style="margin:8px 0 0;font-size:14px;color:#A8CBE0">${empty}</p>`;
+  const t0=new Date();t0.setHours(0,0,0,0);
+  return `<div style="display:flex;flex-direction:column;gap:6px;margin-top:8px">${list.slice(0,6).map(r=>{const d=parseDue(r.due),over=d<t0;
+    return `<label class="chk tile"><input type="checkbox" data-dcdone="${esc(r.id)}" style="accent-color:#7DD3FC"><span style="flex:1">${esc(r.title)}</span><small style="${over?'color:#FDBA74':''}">${over?'seit '+fmtDM(ymd(d)):hm(d)}</small></label>`}).join('')}</div>`;
 }
+function dcCard(p){
+  const head=`<section class="c dc" aria-label="Daily Companion"><div class="ch"><b>Daily Companion</b><span>${DAYL[now().getDay()]}</span></div>`;
+  if(p==='m') return head+trainTile(['aus deinem Wochenplan',''])+`<b style="display:block;font-size:17px;margin-top:16px">Heute fällig</b>${remList(dcOpen(0),'Heute steht nichts an.')}`+calList('Termine heute <span class="ex-tag">Beispiel</span>',CAL_TODAY)+`<a class="btn" href="${DC_URL}" style="background:var(--dc);color:#0B1117">Daily Companion öffnen</a></section>`;
+  return head+`<b style="display:block;font-size:17px;margin-top:12px">Erinnerungen</b>${remList(dcOpen(0),'Für heute ist alles erledigt.')}`
+    +trainTile(['heute laut Wochenplan',''])
+    +(dcOpen(1).length?`<b style="display:block;font-size:17px;margin-top:16px">Morgen</b>${remList(dcOpen(1),'')}`:'')
+    +calList('Termine morgen <span class="ex-tag">Beispiel</span>',CAL_TMR)+`<a class="btn" href="${DC_URL}" style="background:#16324A;color:#E0F2FE">Tagebuch öffnen</a></section>`;
+}
+function nextPickup(){const t=today();return wastePickups().find(x=>x.date>t)||null}
 function trashCard(){
-  return `<section class="c" style="background:#10283A" aria-label="Müllplan"><div class="ch"><b style="color:var(--dc)">Müllplan <span class="ex-tag">Beispiel</span></b><span style="color:#A8CBE0">Abfuhr morgen früh</span></div>
-<div style="display:flex;gap:16px;align-items:center;margin-top:14px"><div style="width:72px;height:72px;flex:none;border-radius:20px;background:${S.trash?'#166534':'#1D4ED8'};display:flex;align-items:center;justify-content:center"><svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${S.trash?'<path d="M5 12l5 5 9-10"/>':'<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>'}</svg></div>
-<div><h2 style="margin:0;font-size:25px;line-height:1.1">${S.trash?'Tonne steht draußen':'Papiertonne raus'}</h2><small style="color:#A8CBE0;font-size:14px">Du hast Mülldienst · Abfuhr sehr früh</small></div></div>
-<div class="row2"><button class="btn" data-trash style="background:${S.trash?'#16324A':'var(--dc)'};color:${S.trash?'#E0F2FE':'#0B1117'}">${S.trash?'Rückgängig':'Steht draußen'}</button></div>
-<div style="display:flex;justify-content:space-between;font-size:13px;color:#A8CBE0;margin-top:14px"><span>Danach: Restabfall in 9 Tagen</span><span>Wertstoffe in 14 Tagen</span></div></section>`;
+  const head=`<section class="c" style="background:#10283A" aria-label="Müllplan"><div class="ch"><b style="color:var(--dc)">Müllplan</b>`;
+  if(!user||!L.dc) return head+`</div><p style="margin:12px 0 0;color:#A8CBE0">${user?'lädt …':'Nach der Anmeldung siehst du hier die nächste Abfuhr.'}</p></section>`;
+  const pk=nextPickup(); if(!pk) return head+`</div><p style="margin:12px 0 0;color:#A8CBE0">Kein Abfuhrtermin mehr im Plan – neuen Jahresplan im Daily Companion einlesen.</p></section>`;
+  const tmr=ymd(new Date(Date.now()+864e5)), isTmr=pk.date===tmr, duty=isDutyMonth(pk.date.slice(0,7));
+  const rem=dcRems().find(r=>r.id==='waste-'+pk.date), out=!!rem?.done, lbl=pk.types.map(x=>WASTE[x][0]).join(' + ');
+  const days=Math.round((new Date(pk.date+'T00:00')-new Date(today()+'T00:00'))/864e5);
+  const bins=pk.types.map(x=>`<span style="width:${isTmr?34:26}px;height:${isTmr?40:30}px;border-radius:6px;background:${WASTE[x][1]};display:inline-block"></span>`).join('');
+  const after=wastePickups().filter(x=>x.date>pk.date).slice(0,2).map(x=>`${x.types.map(y=>WASTE[y][0]).join(' + ')} ${['So','Mo','Di','Mi','Do','Fr','Sa'][new Date(x.date+'T00:00').getDay()]} ${fmtDM(x.date)}`);
+  const big=isTmr&&duty;
+  return head+`<span style="color:#A8CBE0">${isTmr?'Abfuhr morgen früh':days+' Tage bis zur Abfuhr'}</span></div>
+<div style="display:flex;gap:16px;align-items:center;margin-top:14px"><div style="display:flex;gap:6px;flex:none">${out?'<span style="width:72px;height:72px;border-radius:20px;background:#166534;display:flex;align-items:center;justify-content:center"><svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg></span>':bins}</div>
+<div><h2 style="margin:0;font-size:${big?25:21}px;line-height:1.15">${big?(out?'Steht draußen':esc(lbl)+' raus'):esc(lbl)+(isTmr?' morgen':' am '+fmtDM(pk.date))}</h2><small style="color:#A8CBE0;font-size:14px">${duty?'Du hast Mülldienst · Abfuhr sehr früh':'Diesmal kein Mülldienst für dich'}</small></div></div>
+${big&&rem&&!out?`<button class="btn" data-dcdone="${esc(rem.id)}" style="background:var(--dc);color:#0B1117">Steht draußen</button>`:''}
+<div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:13px;color:#A8CBE0;margin-top:14px"><span>Danach: ${esc(after.join(' · ')||'–')}</span></div></section>`;
 }
 function wpCard(){
-  const open=SHOP.filter(s=>!S.shop[s[0]]).length,d=now().getDay();
-  const wk=['Mo','Di','Mi','Do','Fr'].map((x,i)=>{const cur=(i+1)===d,o=i>=3;return `<span style="background:${cur?'#FBBF24':o?'#1F180A':'#45361A'};color:${cur?'#1A1305':o?'#C9B27E':'#FDE68A'};font-weight:${cur?700:400};${o?'box-shadow:inset 0 0 0 1px #5A4620':''}">${x}${o?' ?':''}</span>`}).join('');
-  return `<section class="c wp" aria-label="Wochenplaner"><div class="ch"><b>Wochenplaner <span class="ex-tag">Beispiel</span></b><span>Woche</span></div>
-<small style="display:block;font-size:14px;margin-top:12px">Heute Abend kocht deine Freundin</small><h2 style="margin:2px 0 0;font-size:26px">Paprika-Hähnchen mit Reis</h2>
+  const head=`<section class="c wp" aria-label="Wochenplaner"><div class="ch"><b>Wochenplaner</b><span>KW ${isoWeek(now()).week}</span></div>`;
+  if(L.wpErr&&L.wpErr!=='login'&&!L.wp) return head+`<p style="margin:12px 0 0;color:#E5CB8E">Wochenplan nicht erreichbar (${esc(L.wpErr)}).</p></section>`;
+  if(!L.wp) return head+`<p style="margin:12px 0 0;color:#E5CB8E">${user?'lädt …':'Nach der Anmeldung siehst du hier euren Wochenplan.'}</p></section>`;
+  const n=now(), e=wpEntry(n), name=wpMealName(e), who={H:'Hendrik kocht',J:'Julia kocht'}[e?.chef]||'';
+  const mon=new Date(n);mon.setDate(n.getDate()-((n.getDay()+6)%7));
+  const wk=[0,1,2,3,4,5,6].map(i=>{const d=new Date(mon);d.setDate(mon.getDate()+i);const x=wpEntry(d),has=!!(x&&(x.meal||x.mealId)),cur=ymd(d)===today();
+    return `<span title="${esc(wpMealName(x)||'offen')}" style="background:${cur?'#FBBF24':has?'#45361A':'#1F180A'};color:${cur?'#1A1305':has?'#FDE68A':'#C9B27E'};font-weight:${cur?700:400};${has||cur?'':'box-shadow:inset 0 0 0 1px #5A4620'}">${DAYS[d.getDay()]}<br>${has?esc(x.chef||'·'):'?'}</span>`}).join('');
+  const items=L.shop?.items||[], open=items.filter(x=>!x.checked);
+  const shop=L.shop===undefined?'<small>lädt …</small>':!items.length?`<p style="margin:6px 0 0;font-size:14px;color:#E5CB8E">Für diese Woche gibt es noch keine Einkaufsliste – im Wochenplaner erzeugen.</p>`
+    :`<div style="margin-top:4px">${items.map((x,k)=>x.checked?'':`<label class="chk" style="border-top:1px solid #45361A"><input type="checkbox" data-shopi="${k}" data-shopn="${esc(x.name)}" style="accent-color:#FBBF24"><span style="flex:1">${x.menge>0?`<b>${esc(String(x.menge).replace('.',','))} ${esc(x.einheit||'')}</b> `:''}${esc(x.name)}${x.mealName?` <small>· ${esc(x.mealName)}</small>`:''}</span></label>`).join('')}</div>`;
+  return head+`<small style="display:block;font-size:14px;margin-top:12px">${name?'Heute · '+esc(who||'wer kocht, ist offen'):'Heute'}</small><h2 style="margin:2px 0 0;font-size:26px;line-height:1.15">${esc(name||'Noch kein Gericht geplant')}</h2>
 <div class="wk">${wk}</div>
-<div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:20px"><b style="font-size:17px">Einkaufsliste</b><small>${open} von ${SHOP.length} offen</small></div>
-<div style="margin-top:4px">${SHOP.map(([id,t,w])=>`<label class="chk ${S.shop[id]?'done':''}" style="border-top:1px solid #45361A"><input type="checkbox" data-shop="${id}" ${S.shop[id]?'checked':''} style="accent-color:#FBBF24"><span style="flex:1">${esc(t)} <small>· ${w}</small></span></label>`).join('')}</div>
-<div class="row2"><a class="btn" href="#" style="background:#FBBF24;color:#1A1305">+ Zutat</a><a class="btn" href="#" style="background:#45361A;color:#FDE68A">Do + Fr planen</a></div></section>`;
+<div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:20px"><b style="font-size:17px">Einkaufsliste</b><small>${items.length?open.length+' von '+items.length+' offen':''}</small></div>${shop}
+${L.wpErr==='login'?`<button class="btn" data-wplogin style="background:#45361A;color:#FDE68A">Zum Abhaken beim Wochenplaner anmelden</button>`:''}
+<div class="row2"><a class="btn" href="${WP_URL}" style="background:#FBBF24;color:#1A1305">Wochenplaner öffnen</a></div></section>`;
 }
 function qvCard(p){
   const q=S.qv,L=VOC[q.lang],v=L[q.i%L.length];
@@ -150,8 +337,15 @@ function qvCard(p){
 <button data-qv="prev" aria-label="Zurück">&lt;</button><button data-qv="sol" aria-label="Lösung zeigen">L</button><button data-qv="next" aria-label="Weiter">&gt;</button></div></div>
 <small style="display:block;font-size:12px;margin-top:8px">QuickVok-Kompaktansicht (kommt in Etappe 4 live aus QuickVocab)</small>${extra}</section>`;
 }
-const MORE={m:[['#FBBF24','Wochenplaner · heute Paprika-Hähnchen'],['#7DD3FC','Müllplan · Papier morgen früh']],d:[['#5EEAD4','Enyaq · 68 % · reicht bis Do'],['#86EFAC','Arbeitszeit · Feierabend '+'—'],['#7DD3FC','Daily · nächster Termin 13:00']],e:[['#5EEAD4','Enyaq · Laden bis 80 % ab 22:00'],['#FBBF24','Wochenplaner · morgen noch offen']]};
-
+function moreRows(p){
+  const r=[], v=L.veh, n=now(), e=wpEntry(n), pk=L.dc?nextPickup():null;
+  if(p!=='m'&&v&&v.soc!=null) r.push(['#5EEAD4',`Enyaq · ${v.soc} % · ${v.rangeKm??'–'} km`,ENYAQ_URL]);
+  if(p==='d') r.push(['#86EFAC','Arbeitszeit · Feierabend '+azEnd(),'#']);
+  if(p!=='d'&&L.wp) r.push(['#FBBF24',`Wochenplaner · ${p==='e'?'morgen':'heute'}: ${wpMealName(p==='e'?wpEntry(new Date(Date.now()+864e5)):e)||'noch offen'}`,WP_URL]);
+  if(p==='m'&&pk) r.push(['#7DD3FC',`Müllplan · ${pk.types.map(x=>WASTE[x][0]).join(' + ')} ${fmtDM(pk.date)}`,DC_URL]);
+  if(p==='d'&&L.dc){const k=dcOpen(0).length; r.push(['#7DD3FC',`Daily · ${k?k+' Erinnerung'+(k>1?'en':'')+' heute':'heute nichts fällig'}`,DC_URL]);}
+  return r;
+}
 function render(){
   const p=P(),n=now(),h=n.getHours();
   $('date').textContent=`${DAYL[n.getDay()]}, ${n.getDate()}. ${n.toLocaleDateString('de-DE',{month:'long'})} · ${hm(n)}`;
@@ -159,8 +353,8 @@ function render(){
   document.querySelectorAll('.seg button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.p===p));
   $('focusLbl').innerHTML=`<span>Im Fokus ${{m:'heute Morgen',d:'heute Mittag',e:'heute Abend'}[p]}</span>${S.p?'<button id="autoBtn" style="background:none;color:var(--mute);font-size:13px;text-decoration:underline">wieder automatisch</button>':''}`;
   $('feed').innerHTML=p==='m'?evCard(p)+azCard()+dcCard(p)+qvCard(p):p==='d'?wpCard()+qvCard(p):trashCard()+dcCard(p)+qvCard(p);
-  const more=MORE[p].map(x=>x[1].includes('Feierabend')?[x[0],'Arbeitszeit · Feierabend '+azEnd()]:x);
-  $('more').innerHTML=`<nav class="more" aria-label="Weitere Apps">${more.map(([c,t])=>`<a href="#"><i style="background:${c}"></i><span>${esc(t)}</span><span aria-hidden="true" style="flex:none;color:var(--mute)">›</span></a>`).join('')}</nav>`;
+  const more=moreRows(p);
+  $('more').innerHTML=more.length?`<nav class="more" aria-label="Weitere Apps">${more.map(([c,t,u])=>`<a href="${u}"><i style="background:${c}"></i><span>${esc(t)}</span><span aria-hidden="true" style="flex:none;color:var(--mute)">›</span></a>`).join('')}</nav>`:'';
 }
 function azEnd(){const st=azStart();if(!st)return 'noch offen';const [h,m]=st.split(':').map(Number),b=now();b.setHours(h,m,0,0);return hm(new Date(+b+({35:7,37:7.4,40:8}[S.az.wk])*36e5+45*6e4))}
 
@@ -171,7 +365,9 @@ document.addEventListener('click',e=>{
   else if(t.id==='autoBtn'){S.p=null}
   else if(t.dataset.wk){S.az.wk=+t.dataset.wk;cloudSet({az:S.az})}
   else if('aznow' in t.dataset){S.az={...S.az,day:today(),start:hm(now())};cloudSet({az:S.az})}
-  else if('trash' in t.dataset){S.trash=!S.trash}
+  else if('vehref' in t.dataset){vehLoad(true);return}
+  else if(t.dataset.dcdone){dcDone(t.dataset.dcdone);return}
+  else if('wplogin' in t.dataset){wpLogin();return}
   else if(t.dataset.qv){const q=S.qv,L=VOC[q.lang].length;
     if(t.dataset.qv==='next'){q.i=q.rnd?Math.floor(Math.random()*L):(q.i+1)%L;q.sol=false}
     if(t.dataset.qv==='prev'){q.i=(q.i-1+L)%L;q.sol=false}
@@ -185,8 +381,8 @@ document.addEventListener('click',e=>{
 document.addEventListener('change',e=>{
   const t=e.target;
   if(t.id==='azStart'){S.az={...S.az,day:today(),start:t.value};cloudSet({az:S.az})}
-  else if(t.dataset.shop){S.shop[t.dataset.shop]=t.checked}
-  else if(t.dataset.rem){S.rem[t.dataset.rem]=t.checked}
+  else if(t.dataset.shopi!==undefined){shopToggle(+t.dataset.shopi,t.dataset.shopn);return}
+  else if(t.dataset.dcdone){t.disabled=true;dcDone(t.dataset.dcdone);return}
   else if('en' in t.dataset){S.en=t.checked}
   else if(t.dataset.tr!==undefined){S.train[t.dataset.tr]=t.value;save();cloudSet({train:S.train});return}
   else return;
@@ -207,5 +403,9 @@ if (qp && ['m', 'd', 'e'].includes(qp)) { S.p = qp === autoP() ? null : qp; hist
 document.getElementById('ver').textContent = 'Feed v' + APP_V;
 acctRender(); setStatus();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('/sw.js').catch(() => {});
-document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); vehLoad(); } });
+async function wpLogin() {
+  if (!wpFb) return; const pr = new wpFb.au.GoogleAuthProvider(); pr.setCustomParameters({ prompt: 'select_account' });
+  try { await wpFb.au.signInWithPopup(wpFb.auth, pr); L.wpErr = ''; rerender(); } catch (e) { setStatus(e.code === 'auth/unauthorized-domain' ? 'Wochenplaner: feed-omega-nine.vercel.app ist dort noch keine autorisierte Domain' : 'Anmeldung abgebrochen'); }
+}
 fbInit();
