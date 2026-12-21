@@ -1,7 +1,7 @@
 /* Feed – Tages-Übersicht (PWA). Reines ES-Modul ohne Build-Schritt.
    Daten: Firebase-Projekt daily-companion-24975 (gleiches wie Daily Companion, QuickVocab, EnyaqStrom), Dokument feed/<uid>
    { train: {0..6: Text}, az: {day, start, wk}, updatedAt }. Lokal zusätzlich localStorage 'feed.v1' (sofort sichtbar, offline). */
-const APP_V = '5';
+const APP_V = '6';
 let fb = null, user = null;   // fb = { auth, db, fs: Firestore-Funktionen, au: Auth-Funktionen }
 
 async function fbInit() {
@@ -64,11 +64,10 @@ document.addEventListener('click', async e => {
 const $=id=>document.getElementById(id);
 const DAYS=['So','Mo','Di','Mi','Do','Fr','Sa'],DAYL=['Sonntag','Montag','Dienstag','Mittwoch','Donnerstag','Freitag','Samstag'];
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const VOC={es:[['despertarse','aufwachen','Me despierto a las seis.'],['la receta','das Rezept','Esta receta es fácil.'],['el contenedor','die Tonne','Saca el contenedor esta noche.'],['hacer (hago, haces, hecho)','machen, tun',''],['la cita','der Termin','Tengo una cita a las tres.'],['cargar','laden','El coche está cargando.'],['el hielo','das Eis','Hay hielo en el parabrisas.'],['la compra','der Einkauf','Hago la compra al mediodía.']],
-en:[['lead time','Durchlaufzeit, Vorlaufzeit',''],['bill of materials','Stückliste',''],['work order','Fertigungsauftrag',''],['throughput','Durchsatz',''],['shortage','Fehlteil, Engpass','']]};
-const DEF={p:null,az:{day:'',start:'',wk:35},train:{},qv:{lang:'es',i:0,sol:false,rnd:false},en:false};
+const DEF={p:null,az:{day:'',start:'',wk:35},train:{},qv:{src:'neu',cur:{},sol:false,rnd:false}};
 let S;
 try{S=Object.assign(structuredClone(DEF),JSON.parse(localStorage.getItem('feed.v1')||'{}'))}catch(e){S=structuredClone(DEF)}
+if(!S.qv||!S.qv.cur)S.qv=structuredClone(DEF.qv); delete S.en;   // alte Beispiel-Fassung (lang/i, Häkchen Englisch)
 const save=()=>{try{localStorage.setItem('feed.v1',JSON.stringify(S))}catch(e){}};
 const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
 const azStart=()=>S.az.day===today()?S.az.start:'';
@@ -85,7 +84,7 @@ const hm=d=>d.toTimeString().slice(0,5);
    - EnyaqStrom: enyaqStrom/<uid>/reminders (nur lesen), Fahrzeugstatus über https://enyaqstromapp.vercel.app/api/vehicle (Firebase-Token, CORS dort freigegeben)
    - Wochenplaner (alte Version, eigenes Firebase-Projekt wochenplan-957ec): planung/wochenplan2026 { 'JJJJ-KWnn-Wochentag': {meal, mealId, chef H|J} },
      speisekammer/<mealId>.name, einkaufslisten/list-2026-KWnn-all { items: [{name, menge, einheit, mealName, checked}] } */
-const L = { cal: null, calErr: '', calNeed: false, dc: null, evRem: null, veh: null, vehErr: '', wx: null, wp: null, wpMeals: {}, shop: undefined, wpErr: '' };
+const L = { qvPool: null, qvHard: null, qvStat: null, qvErr: '', cal: null, calErr: '', calNeed: false, dc: null, evRem: null, veh: null, vehErr: '', wx: null, wp: null, wpMeals: {}, shop: undefined, wpErr: '' };
 try { const c = JSON.parse(localStorage.getItem('feed.cache') || '{}'); if (c.veh) L.veh = c.veh; if (c.wx && Date.now() - c.wx.t < 3 * 36e5) L.wx = c.wx; if (c.cal && c.cal.d === today()) L.cal = c.cal; } catch (e) { }
 const cacheSave = () => { try { localStorage.setItem('feed.cache', JSON.stringify({ veh: L.veh, wx: L.wx, cal: L.cal })) } catch (e) { } };
 let liveUnsubs = [], wpFb = null, rerenderT = 0;
@@ -97,6 +96,7 @@ function liveStart(u) {
   const { fs, db } = fb;
   liveUnsubs.push(fs.onSnapshot(fs.doc(db, 'userSettings', u.uid), sn => { L.dc = sn.data() || {}; rerender(); }, err => { L.dc = { err: err.code }; rerender(); }));
   liveUnsubs.push(fs.onSnapshot(fs.collection(db, 'enyaqStrom', u.uid, 'reminders'), sn => { L.evRem = sn.docs.map(d => d.data()); rerender(); }, () => { L.evRem = []; }));
+  qvStart();
   vehLoad(); wpStart(); calLoad();
 }
 /* Fahrzeug: höchstens alle 10 Min. neu (Škoda-API-Limit 20/h, EnyaqStrom puffert 60 s) */
@@ -155,6 +155,108 @@ function calDay(off) {
   const d = new Date(); d.setDate(d.getDate() + off); const k = ymd(d);
   return (L.cal?.events || []).filter(e => e.allDay ? (e.start <= k && e.end > k) : ymd(new Date(e.start)) === k)
     .sort((x, y) => (y.allDay - x.allDay) || String(x.start).localeCompare(String(y.start)));
+}
+
+
+/* ---------- QuickVocab (Etappe 4) – gleiche Firestore-Sammlungen wie QuickVocab (Projekt daily-companion-24975) ----------
+   vokabelpool (status 'aktiv' = vorne in „Wortschatz Hendrik“, Reihenfolge wie poolBlockOrdnen in QuickVocab),
+   schwierigeVokabeln {sprache, fremdsprache, deutsch, liste}, lernstatistik/<JJJJ-MM-TT> (Zähler per increment, wie statSpeichern). */
+const QV_SRC = [
+  { k: 'neu', sprache: 'Spanisch', liste: 'Wortschatz Hendrik', lbl: 'ES · Wortschatz Hendrik' },
+  { k: 'esS', sprache: 'Spanisch', liste: 'Schwierige Vokabel', lbl: 'ES · ⚡ Schwierige' },
+  { k: 'enS', sprache: 'Englisch', liste: 'Schwierige Vokabel', lbl: 'EN · ⚡ Schwierige' }];
+let qvStatDay = '', qvStatUnsub = null;
+function qvStart() {
+  const { fs, db } = fb;
+  liveUnsubs.push(fs.onSnapshot(fs.query(fs.collection(db, 'vokabelpool'), fs.where('status', '==', 'aktiv')), sn => { L.qvPool = qvOrder(sn.docs.map(d => d.data())); rerender(); }, err => { L.qvErr = err.code; L.qvPool = L.qvPool || []; rerender(); }));
+  liveUnsubs.push(fs.onSnapshot(fs.collection(db, 'schwierigeVokabeln'), sn => { L.qvHard = sn.docs.map(d => ({ ...d.data(), _id: d.id })); rerender(); }, err => { L.qvErr = err.code; L.qvHard = L.qvHard || []; rerender(); }));
+  qvStatSub(); qvFlush();
+}
+function qvStatSub() {
+  if (!fb || !user || qvStatDay === today()) return;
+  if (qvStatUnsub) qvStatUnsub();
+  qvStatDay = today(); L.qvStat = null;
+  qvStatUnsub = fb.fs.onSnapshot(fb.fs.doc(fb.db, 'lernstatistik', qvStatDay), sn => { L.qvStat = sn.data() || {}; rerender(); }, () => { L.qvStat = {}; });
+  liveUnsubs.push(() => { qvStatUnsub && qvStatUnsub(); qvStatUnsub = null; qvStatDay = ''; });
+}
+/** wie poolBlockOrdnen: Pool-Runden (Abstand > 3 Tage = neue Runde) und eigene Vokabeln einzeln, neueste zuerst */
+function qvOrder(docs) {
+  const ms = t => (t && t.toMillis) ? t.toMillis() : 0, seen = new Set();
+  const b = docs.filter(d => d.fremdsprache && !seen.has(d.fremdsprache) && seen.add(d.fremdsprache))
+    .map(d => ({ fremdsprache: d.fremdsprache, deutsch: d.deutsch || '', beispiel: d.beispiel || '', eig: !!d.eigene, z: ms(d.uebernommenAm), r: d.rang || 0 }));
+  const g = [];
+  b.filter(v => !v.eig).sort((x, y) => (x.z - y.z) || (x.r - y.r)).forEach(v => {
+    const l = g[g.length - 1];
+    if (l && !l.eig && v.z - l.ende < 3 * 864e5) { l.items.push(v); l.ende = v.z; } else g.push({ items: [v], ende: v.z });
+  });
+  b.filter(v => v.eig).forEach(v => g.push({ items: [v], ende: v.z, eig: true }));
+  return g.sort((x, y) => y.ende - x.ende).flatMap(x => x.items);
+}
+const qvSrc = () => QV_SRC.find(s => s.k === S.qv.src) || QV_SRC[0];
+function qvList(s = qvSrc()) {
+  if (s.k === 'neu') return L.qvPool;
+  return L.qvHard && L.qvHard.filter(v => v.sprache === s.sprache);
+}
+function qvIdx(list) { const w = S.qv.cur[S.qv.src]; const i = list.findIndex(v => v.fremdsprache === w); return i < 0 ? 0 : i; }
+/* Lernstatistik: Puffer feed.qvstat je Tag, wie QuickVocab (Pausen > 120 s zählen nicht), Hochladen alle 20 Karten + beim Verlassen */
+const qvBuf = () => { try { return JSON.parse(localStorage.getItem('feed.qvstat') || '{}') || {}; } catch (e) { return {}; } };
+const qvBufSet = p => { try { localStorage.setItem('feed.qvstat', JSON.stringify(p)); } catch (e) { } };
+let qvLast = 0, qvFl = false;
+function qvLog(art, v) {
+  const s = qvSrc(), t0 = Date.now(), tag = today(), p = qvBuf();
+  const t = p[tag] || (p[tag] = { karten: 0, aufgedeckt: 0, sekunden: 0, stunden: {}, listen: {}, sprachen: {}, sprachSek: {}, woerter: [], sprachWoerter: {}, letzte: t0 });
+  const pause = (t0 - qvLast) / 1000;
+  if (qvLast && pause > 0 && pause <= 120) { t.sekunden = Math.round((t.sekunden + pause) * 10) / 10; t.sprachSek[s.sprache] = Math.round(((t.sprachSek[s.sprache] || 0) + pause) * 10) / 10; }
+  qvLast = t0; t.letzte = t0;
+  if (art === 'karte') {
+    t.karten++; const h = String(new Date().getHours()).padStart(2, '0');
+    t.stunden[h] = (t.stunden[h] || 0) + 1; t.listen[s.liste] = (t.listen[s.liste] || 0) + 1; t.sprachen[s.sprache] = (t.sprachen[s.sprache] || 0) + 1;
+    if (v && !t.woerter.includes(v.fremdsprache)) t.woerter.push(v.fremdsprache);
+    const sw = t.sprachWoerter[s.sprache] = t.sprachWoerter[s.sprache] || [];
+    if (v && !sw.includes(v.fremdsprache)) sw.push(v.fremdsprache);
+  } else t.aufgedeckt++;
+  qvBufSet(p);
+  if (art === 'karte' && t.karten % 20 === 0) qvFlush();
+}
+async function qvFlush() {
+  if (qvFl || !fb || !user) return;
+  const p = qvBuf(), tage = Object.keys(p); if (!tage.length) return;
+  qvFl = true; const { fs, db } = fb;
+  try {
+    const b = fs.writeBatch(db), inc = o => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [k, fs.increment(v)]));
+    tage.forEach(tag => {
+      const t = p[tag];
+      const d = { tag, karten: fs.increment(t.karten || 0), aufgedeckt: fs.increment(t.aufgedeckt || 0), sekunden: fs.increment(t.sekunden || 0),
+        stunden: inc(t.stunden), listen: inc(t.listen), sprachen: inc(t.sprachen), sprachSek: inc(t.sprachSek), letzte: new Date(t.letzte || Date.now()), aktualisiert: fs.serverTimestamp() };
+      if (t.woerter?.length) d.woerter = fs.arrayUnion(...t.woerter);
+      const sw = Object.entries(t.sprachWoerter || {}).filter(([, l]) => l && l.length);
+      if (sw.length) d.sprachWoerter = Object.fromEntries(sw.map(([k, l]) => [k, fs.arrayUnion(...l)]));
+      b.set(fs.doc(db, 'lernstatistik', tag), d, { merge: true });
+    });
+    await b.commit();
+    const cur = qvBuf();   // nur Übertragenes abziehen (währenddessen Erfasstes bleibt)
+    tage.forEach(tag => {
+      const o = p[tag], n = cur[tag]; if (!n) return;
+      if (JSON.stringify(o) === JSON.stringify(n)) { delete cur[tag]; return; }
+      ['karten', 'aufgedeckt', 'sekunden'].forEach(k => n[k] = (n[k] || 0) - (o[k] || 0));
+      ['stunden', 'listen', 'sprachen', 'sprachSek'].forEach(k => Object.keys(n[k] || {}).forEach(x => { n[k][x] -= ((o[k] || {})[x] || 0); if (n[k][x] <= 0) delete n[k][x]; }));
+      n.woerter = (n.woerter || []).filter(w => !(o.woerter || []).includes(w));
+      Object.keys(n.sprachWoerter || {}).forEach(k => n.sprachWoerter[k] = n.sprachWoerter[k].filter(w => !((o.sprachWoerter || {})[k] || []).includes(w)));
+    });
+    qvBufSet(cur);
+  } catch (e) { console.warn('[QuickVok] Statistik bleibt im Puffer', e); } finally { qvFl = false; }
+}
+/** Karten heute je Sprache (Cloud + noch nicht hochgeladen) */
+function qvToday(sprache) {
+  const b = qvBuf()[today()] || {}, c = (L.qvStat && qvStatDay === today()) ? L.qvStat : {};
+  return sprache ? ((c.sprachen || {})[sprache] || 0) + ((b.sprachen || {})[sprache] || 0) : (c.karten || 0) + (b.karten || 0);
+}
+async function qvOwl(v) {
+  if (!fb || !user || !v) return;
+  if ((L.qvHard || []).some(h => h.sprache === 'Spanisch' && h.fremdsprache === v.fremdsprache)) { setStatus('Steht schon bei den schwierigen Vokabeln'); setTimeout(() => setStatus(''), 3000); return; }
+  try { await fb.fs.addDoc(fb.fs.collection(fb.db, 'schwierigeVokabeln'), { sprache: 'Spanisch', fremdsprache: v.fremdsprache, deutsch: v.deutsch, liste: 'Schwierige Vokabel' });
+    setStatus('🦉 ' + v.fremdsprache + ' gemerkt'); setTimeout(() => setStatus(''), 3000); }
+  catch (e) { setStatus('QuickVok: ' + (e.code || e.message)); }
 }
 
 /* ---------- Wochenplaner (alte Version) ---------- */
@@ -363,15 +465,23 @@ ${L.wpErr==='login'?`<button class="btn" data-wplogin style="background:#45361A;
 <div class="row2"><a class="btn" href="${WP_URL}" style="background:#FBBF24;color:#1A1305">Wochenplaner öffnen</a></div></section>`;
 }
 function qvCard(p){
-  const q=S.qv,L=VOC[q.lang],v=L[q.i%L.length];
-  const sub={m:'5 Minuten zum Wachwerden',d:'Mittagspause',e:'Tagesabschluss'}[p];
-  const extra=p==='e'?`<label class="chk" style="background:#2E2648;border-radius:14px;padding:12px 14px;margin-top:10px"><input type="checkbox" data-en ${S.en?'checked':''} style="accent-color:#C4B5FD"><span style="flex:1">Englisch · Spezialwortschatz</span><small style="color:${S.en?'#86EFAC':'#FDBA74'}">${S.en?'erledigt':'heute offen'}</small></label>`:'';
-  return `<section class="c qv" aria-label="QuickVocab"><div class="ch"><b>QuickVocab <span class="ex-tag">Beispiel</span></b><span>${sub}</span></div>
-<div class="qvc"><button class="pill" data-qv="lang" title="Sprache wechseln">${q.lang==='es'?'ES · Wortschatz Hendrik':'EN · Spezialwortschatz'}</button>
-<div class="w">${esc(v[0])}</div>${q.sol?`<div class="s">${esc(v[1])}</div>${v[2]?`<div class="ex">${esc(v[2])}</div>`:''}`:''}
-<div class="qvb"><button data-qv="rnd" aria-pressed="${q.rnd}" aria-label="Zufall">Zuf</button><button data-qv="lst" aria-pressed="${!q.rnd}" aria-label="Liste">Lst</button><span>${q.i%L.length+1} / ${L.length}</span><span style="flex:1"></span>
-<button data-qv="prev" aria-label="Zurück">&lt;</button><button data-qv="sol" aria-label="Lösung zeigen">L</button><button data-qv="next" aria-label="Weiter">&gt;</button></div></div>
-<small style="display:block;font-size:12px;margin-top:8px">QuickVok-Kompaktansicht (kommt in Etappe 4 live aus QuickVocab)</small>${extra}</section>`;
+  const q=S.qv,s=qvSrc(),list=qvList(),sub={m:'5 Minuten zum Wachwerden',d:'Mittagspause',e:'Tagesabschluss'}[p];
+  const n=qvToday(), head=`<div class="ch"><b>QuickVocab</b><span>${user&&L.qvStat?(n?`heute ${n} Karten`:sub):sub}</span></div>`;
+  let body;
+  if(!user) body=`<div class="qvc"><div class="w" style="margin-top:8px;font-weight:500;font-size:15px;color:#CFC6EE">Anmelden (oben rechts), dann kommen hier deine Vokabeln aus QuickVocab.</div></div>`;
+  else if(!list) body=`<div class="qvc"><div class="w" style="margin-top:8px;font-weight:500;font-size:15px;color:#BDBDBD">lädt …</div></div>`;
+  else{
+    const i=qvIdx(list),v=list[i],nn=list.length;
+    body=`<div class="qvc"><button class="pill" data-qv="src" title="Liste wechseln">${s.lbl}</button>
+${v?`<div class="w">${esc(v.fremdsprache)}</div>${q.sol?`<div class="s">${esc(v.deutsch)}</div>${v.beispiel?`<div class="ex">💬 ${esc(v.beispiel)}</div>`:''}`:''}`
+   :`<div class="w" style="font-weight:500;font-size:15px;color:#BDBDBD">${L.qvErr==='permission-denied'?'Keine Berechtigung für QuickVocab-Daten':'Keine Vokabeln in dieser Liste'}</div>`}
+<div class="qvb"><button data-qv="rnd" aria-pressed="${q.rnd}" aria-label="Zufall">🎲</button><button data-qv="lst" aria-pressed="${!q.rnd}" aria-label="Liste">📋</button>${s.k==='neu'&&v&&q.sol?`<button data-qv="owl" aria-label="Als schwierig merken">🦉</button>`:''}<span>${nn?`${i+1} / ${nn}`:''}</span><span style="flex:1"></span>
+<button data-qv="prev" aria-label="Zurück" ${nn?'':'disabled'}>&lt;</button><button data-qv="sol" aria-label="Lösung zeigen" ${v?'':'disabled'}>L</button><button data-qv="next" aria-label="Weiter" ${nn?'':'disabled'}>&gt;</button></div></div>`;
+  }
+  const en=qvToday('Englisch');
+  const extra=p==='e'&&user&&L.qvStat?`<a class="chk" href="${QV_URL}" style="background:#2E2648;border-radius:14px;padding:12px 14px;margin-top:10px;text-decoration:none;color:inherit"><span style="width:20px;text-align:center">${en?'✓':'○'}</span><span style="flex:1">Englisch · Spezialwortschatz</span><small style="color:${en?'#86EFAC':'#FDBA74'}">${en?en+' Karten heute':'heute offen'}</small></a>`:'';
+  return `<section class="c qv" aria-label="QuickVocab">${head}${body}
+<div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px"><small style="font-size:12px">${user&&list?(s.k==='neu'?'Neueste zuerst · wie in QuickVocab':'Deine ⚡-Liste aus QuickVocab'):''}</small><a href="${QV_URL}" style="font-size:12px;color:#C4B5FD">QuickVocab öffnen ›</a></div>${extra}</section>`;
 }
 function moreRows(p){
   const r=[], v=L.veh, n=now(), e=wpEntry(n), pk=L.dc?nextPickup():null;
@@ -406,12 +516,13 @@ document.addEventListener('click',e=>{
   else if(t.dataset.dcdone){dcDone(t.dataset.dcdone);return}
   else if('wplogin' in t.dataset){wpLogin();return}
   else if('callink' in t.dataset){calLink();return}
-  else if(t.dataset.qv){const q=S.qv,L=VOC[q.lang].length;
-    if(t.dataset.qv==='next'){q.i=q.rnd?Math.floor(Math.random()*L):(q.i+1)%L;q.sol=false}
-    if(t.dataset.qv==='prev'){q.i=(q.i-1+L)%L;q.sol=false}
-    if(t.dataset.qv==='sol')q.sol=!q.sol;
-    if(t.dataset.qv==='rnd')q.rnd=true;if(t.dataset.qv==='lst')q.rnd=false;
-    if(t.dataset.qv==='lang'){q.lang=q.lang==='es'?'en':'es';q.i=0;q.sol=false}}
+  else if(t.dataset.qv){const q=S.qv,a=t.dataset.qv,list=qvList()||[],n=list.length,i=n?qvIdx(list):0,go=k=>{q.cur[q.src]=list[k].fremdsprache;q.sol=false;qvLog('karte',list[k])};
+    if(a==='next'&&n)go(q.rnd&&n>1?(i+1+Math.floor(Math.random()*(n-1)))%n:(i+1)%n);
+    if(a==='prev'&&n)go((i-1+n)%n);
+    if(a==='sol'&&n){q.sol=!q.sol;if(q.sol)qvLog('auf',list[i])}
+    if(a==='rnd')q.rnd=true;if(a==='lst')q.rnd=false;
+    if(a==='owl'){qvOwl(list[i]);return}
+    if(a==='src'){const k=QV_SRC.findIndex(s=>s.k===q.src);q.src=QV_SRC[(k+1)%QV_SRC.length].k;q.sol=false}}
   else if(t.id==='setBtn'){openSet();return}
   else return;
   save();render();
@@ -421,7 +532,6 @@ document.addEventListener('change',e=>{
   if(t.id==='azStart'){S.az={...S.az,day:today(),start:t.value};cloudSet({az:S.az})}
   else if(t.dataset.shopi!==undefined){shopToggle(+t.dataset.shopi,t.dataset.shopn);return}
   else if(t.dataset.dcdone){t.disabled=true;dcDone(t.dataset.dcdone);return}
-  else if('en' in t.dataset){S.en=t.checked}
   else if(t.dataset.tr!==undefined){S.train[t.dataset.tr]=t.value;save();cloudSet({train:S.train});return}
   else return;
   save();render();
@@ -433,7 +543,7 @@ function openSet(){
 }
 $('set').addEventListener('close',render);
 render();
-setInterval(()=>{if(!document.querySelector('#azStart:focus'))render()},60000);
+setInterval(()=>{qvStatSub();if(!document.querySelector('#azStart:focus'))render()},60000);
 
 /* Start: ?p=m|d|e öffnet einen Abschnitt (Kurzbefehl), Version, Service Worker, Firebase */
 const qs = new URLSearchParams(location.search), qp = qs.get('p'), qc = qs.get('cal');
@@ -442,7 +552,8 @@ if (qp && ['m', 'd', 'e'].includes(qp)) { S.p = qp === autoP() ? null : qp; hist
 document.getElementById('ver').textContent = 'Feed v' + APP_V;
 acctRender(); setStatus();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('/sw.js').catch(() => {});
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); vehLoad(); calLoad(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { qvStatSub(); render(); vehLoad(); calLoad(); } else qvFlush(); });
+window.addEventListener('pagehide', qvFlush);
 /* Wischen zwischen Morgen · Mittag · Abend (nicht auf Eingabefeldern, waagerecht deutlich > senkrecht) */
 { let sx = 0, sy = 0, ok = false;
   const app = document.getElementById('app');
