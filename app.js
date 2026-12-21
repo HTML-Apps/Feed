@@ -1,7 +1,7 @@
 /* Feed – Tages-Übersicht (PWA). Reines ES-Modul ohne Build-Schritt.
    Daten: Firebase-Projekt daily-companion-24975 (gleiches wie Daily Companion, QuickVocab, EnyaqStrom), Dokument feed/<uid>
    { train: {0..6: Text}, az: {day, start, wk}, updatedAt }. Lokal zusätzlich localStorage 'feed.v1' (sofort sichtbar, offline). */
-const APP_V = '8';
+const APP_V = '9';
 let fb = null, user = null;   // fb = { auth, db, fs: Firestore-Funktionen, au: Auth-Funktionen }
 
 async function fbInit() {
@@ -455,18 +455,20 @@ function trashCard(){
 ${big&&rem&&!out?`<button class="btn" data-dcdone="${esc(rem.id)}" style="background:var(--dc);color:#0B1117">Steht draußen</button>`:''}
 <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:13px;color:#A8CBE0;margin-top:14px"><span>Danach: ${esc(after.join(' · ')||'–')}</span></div></section>`;
 }
+let wpSel=null;   // angetippter Wochentag (Datum JJJJ-MM-TT), nur im Speicher; null = heute
 function wpCard(){
   const head=`<section class="c wp" aria-label="Wochenplaner"><div class="ch"><b>Wochenplaner</b><span>KW ${isoWeek(now()).week}</span></div>`;
   if(L.wpErr&&L.wpErr!=='login'&&!L.wp) return head+`<p style="margin:12px 0 0;color:#E5CB8E">Wochenplan nicht erreichbar (${esc(L.wpErr)}).</p></section>`;
   if(!L.wp) return head+`<p style="margin:12px 0 0;color:#E5CB8E">${user?'lädt …':'Nach der Anmeldung siehst du hier euren Wochenplan.'}</p></section>`;
-  const n=now(), e=wpEntry(n), name=wpMealName(e), who={H:'Hendrik kocht',J:'Julia kocht'}[e?.chef]||'';
-  const mon=new Date(n);mon.setDate(n.getDate()-((n.getDay()+6)%7));
-  const wk=[0,1,2,3,4,5,6].map(i=>{const d=new Date(mon);d.setDate(mon.getDate()+i);const x=wpEntry(d),has=!!wpMealName(x)||!!(x&&x.mealId&&!(x.mealId in L.wpMeals)),cur=ymd(d)===today();
-    return `<span title="${esc(wpMealName(x)||'offen')}" style="background:${cur?'#FBBF24':has?'#45361A':'#1F180A'};color:${cur?'#1A1305':has?'#FDE68A':'#C9B27E'};font-weight:${cur?700:400};${has||cur?'':'box-shadow:inset 0 0 0 1px #5A4620'}">${DAYS[d.getDay()]}<br>${has?esc(x.chef||'·'):'?'}</span>`}).join('');
+  const t0=now(), sd=wpSel&&wpSel!==today()?new Date(wpSel+'T12:00'):null, n=sd||t0, e=wpEntry(n), name=wpMealName(e), who={H:'Hendrik kocht',J:'Julia kocht'}[e?.chef]||'';
+  const mon=new Date(t0);mon.setDate(t0.getDate()-((t0.getDay()+6)%7));
+  const dl=!sd?'Heute':ymd(sd)===ymd(new Date(Date.now()+864e5))?'Morgen':`${DAYL[sd.getDay()]}, ${sd.getDate()}.${sd.getMonth()+1}.`;
+  const wk=[0,1,2,3,4,5,6].map(i=>{const d=new Date(mon);d.setDate(mon.getDate()+i);const x=wpEntry(d),has=!!wpMealName(x)||!!(x&&x.mealId&&!(x.mealId in L.wpMeals)),cur=ymd(d)===today(),sel=sd&&ymd(d)===ymd(sd);
+    return `<button type="button" data-wpday="${ymd(d)}" aria-pressed="${!!(sel||(!sd&&cur))}" title="${esc(wpMealName(x)||'offen')}" style="background:${cur?'#FBBF24':has?'#45361A':'#1F180A'};color:${cur?'#1A1305':has?'#FDE68A':'#C9B27E'};font-weight:${cur||sel?700:400};box-shadow:${sel?'0 0 0 2px #FBBF24':has||cur?'none':'inset 0 0 0 1px #5A4620'}">${DAYS[d.getDay()]}<br>${has?esc(x.chef||'·'):'?'}</button>`}).join('');
   const items=L.shop?.items||[], open=items.filter(x=>!x.checked);
   const shop=L.shop===undefined?'<small>lädt …</small>':!items.length?`<p style="margin:6px 0 0;font-size:14px;color:#E5CB8E">Für diese Woche gibt es noch keine Einkaufsliste – im Wochenplaner erzeugen.</p>`
     :`<div style="margin-top:4px">${items.map((x,k)=>x.checked?'':`<label class="chk" style="border-top:1px solid #45361A"><input type="checkbox" data-shopi="${k}" data-shopn="${esc(x.name)}" style="accent-color:#FBBF24"><span style="flex:1">${x.menge>0?`<b>${esc(String(x.menge).replace('.',','))} ${esc(x.einheit||'')}</b> `:''}${esc(x.name)}${x.mealName?` <small>· ${esc(x.mealName)}</small>`:''}</span></label>`).join('')}</div>`;
-  return head+`<small style="display:block;font-size:14px;margin-top:12px">${name?'Heute · '+esc(who||'wer kocht, ist offen'):'Heute'}</small><h2 style="margin:2px 0 0;font-size:26px;line-height:1.15">${esc(name||'Noch kein Gericht geplant')}</h2>
+  return head+`<small style="display:block;font-size:14px;margin-top:12px">${name?dl+' · '+esc(who||'wer kocht, ist offen'):dl}</small><h2 style="margin:2px 0 0;font-size:26px;line-height:1.15">${esc(name||'Noch kein Gericht geplant')}</h2>
 <div class="wk">${wk}</div>
 <div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:20px"><b style="font-size:17px">Einkaufsliste</b><small>${items.length?open.length+' von '+items.length+' offen':''}</small></div>${shop}
 ${L.wpErr==='login'?`<button class="btn" data-wplogin style="background:#45361A;color:#FDE68A">Zum Abhaken beim Wochenplaner anmelden</button>`:''}
@@ -522,6 +524,7 @@ document.addEventListener('click',e=>{
   else if(t.dataset.dcdone){dcDone(t.dataset.dcdone);return}
   else if('wplogin' in t.dataset){wpLogin();return}
   else if('callink' in t.dataset){calLink();return}
+  else if(t.dataset.wpday){wpSel=t.dataset.wpday===today()||t.dataset.wpday===wpSel?null:t.dataset.wpday;render();return}
   else if(t.dataset.qv){const q=S.qv,a=t.dataset.qv,list=qvList()||[],n=list.length,i=n?qvIdx(list):0,go=k=>{q.cur[q.src]=list[k].fremdsprache;q.sol=false;qvLog('karte',list[k])};
     if(a==='next'&&n)go(q.rnd&&n>1?(i+1+Math.floor(Math.random()*(n-1)))%n:(i+1)%n);
     if(a==='prev'&&n)go((i-1+n)%n);

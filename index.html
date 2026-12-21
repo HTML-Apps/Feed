@@ -37,7 +37,7 @@ h1,h2,.num{font-family:'Space Grotesk',Inter,sans-serif}
 .av.sync{animation:avSync 1.1s ease-in-out infinite}
 @keyframes avSync{0%,100%{box-shadow:inset 0 0 0 2px #FBBF24,0 0 0 0 rgba(251,191,36,.45)}50%{box-shadow:inset 0 0 0 2px #FBBF24,0 0 0 5px rgba(251,191,36,0)}}
 .av.ok{box-shadow:inset 0 0 0 2px #86EFAC,0 0 0 4px rgba(134,239,172,.35)!important}
-.qvc .ans{min-height:78px}.qvc .ans.hid{visibility:hidden}
+.qvc .ans{min-height:56px}.qvc .ans.hid{visibility:hidden}
 .seg{display:flex;background:var(--card);border-radius:16px;padding:4px}
 .seg button{flex:1;height:42px;border-radius:12px;background:none;color:var(--mute);font-size:14px;display:flex;align-items:center;justify-content:center;gap:6px}
 .seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);font-weight:600}
@@ -93,12 +93,12 @@ h1,h2,.num{font-family:'Space Grotesk',Inter,sans-serif}
 .chk{display:flex;align-items:center;gap:12px;padding:11px 0;font-size:15px}
 .chk input{width:22px;height:22px;margin:0;flex:none}
 .chk.done span{text-decoration:line-through;opacity:.5}
-.qvc{position:relative;margin-top:4px;min-height:130px;display:flex;flex-direction:column;color:#F5F3FF}
+.qvc{position:relative;margin-top:4px;min-height:0;display:flex;flex-direction:column;color:#F5F3FF}
 .qvc .pill{position:absolute;top:0;right:0;height:30px;padding:0 12px;border-radius:15px;background:rgba(196,181,253,.14);color:#DDD6FE;font-size:12.5px;font-weight:600}
 .qvc .w{font-size:21px;font-weight:700;margin-top:40px;line-height:1.25}
 .qvc .s{font-size:18px;color:var(--qv);margin-top:6px;font-weight:600}
 .qvc .ex{font-size:13px;color:#CFC6EE;margin-top:4px}
-.qvb{display:flex;align-items:center;gap:6px;margin-top:auto;padding-top:16px}
+.qvb{display:flex;align-items:center;gap:6px;margin-top:auto;padding-top:10px}
 .qvb button{min-width:44px;height:44px;border-radius:12px;background:rgba(196,181,253,.10);color:#EDE9FE;font-weight:700;padding:0 10px}
 .qvb button[aria-pressed=true]{background:rgba(196,181,253,.30)}
 .qvb button:disabled{opacity:.4}
@@ -110,7 +110,7 @@ a.chk{display:flex;align-items:center;gap:10px}
 .more i{width:8px;height:8px;border-radius:4px;flex:none}
 .more span{flex:1}
 .wk{display:flex;gap:6px;margin-top:12px}
-.wk span{flex:1;text-align:center;padding:8px 0;border-radius:10px;font-size:13px}
+.wk button{flex:1;text-align:center;padding:8px 0;border-radius:10px;font-size:13px;line-height:1.35;font-family:inherit;transition:box-shadow .15s}
 dialog::backdrop{background:rgba(0,0,0,.6)}
 #feed.sl-l{animation:slL .22s ease-out}#feed.sl-r{animation:slR .22s ease-out}
 @keyframes slL{from{transform:translateX(28px);opacity:.3}}@keyframes slR{from{transform:translateX(-28px);opacity:.3}}
@@ -129,6 +129,6 @@ dialog{zoom:.88}
 </form>
 </dialog>
 
-<script type="module" src="/app.js?v=8"></script>
+<script type="module" src="/app.js?v=9"></script>
 </body>
 </html>
