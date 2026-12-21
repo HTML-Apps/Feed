@@ -1,7 +1,7 @@
 /* Feed – Tages-Übersicht (PWA). Reines ES-Modul ohne Build-Schritt.
    Daten: Firebase-Projekt daily-companion-24975 (gleiches wie Daily Companion, QuickVocab, EnyaqStrom), Dokument feed/<uid>
    { train: {0..6: Text}, az: {day, start, wk}, updatedAt }. Lokal zusätzlich localStorage 'feed.v1' (sofort sichtbar, offline). */
-const APP_V = '6';
+const APP_V = '7';
 let fb = null, user = null;   // fb = { auth, db, fs: Firestore-Funktionen, au: Auth-Funktionen }
 
 async function fbInit() {
@@ -43,7 +43,7 @@ let statusMsg = '';
 function setStatus(m) {
   if (m !== undefined) statusMsg = m;
   const el = document.getElementById('status'); if (!el) return;
-  el.textContent = statusMsg || (user ? 'Angemeldet · Abschnitt wechselt um 11 und 17 Uhr' : 'Nicht angemeldet · Tippe oben rechts auf das H');
+  el.textContent = statusMsg || (user ? '' : 'Nicht angemeldet · Tippe oben rechts auf das H');
 }
 function acctRender() {
   const el = document.getElementById('acct'), av = document.getElementById('setBtn'); if (!el) return;
@@ -473,7 +473,7 @@ function qvCard(p){
   else{
     const i=qvIdx(list),v=list[i],nn=list.length;
     body=`<div class="qvc"><button class="pill" data-qv="src" title="Liste wechseln">${s.lbl}</button>
-${v?`<div class="w">${esc(v.fremdsprache)}</div>${q.sol?`<div class="s">${esc(v.deutsch)}</div>${v.beispiel?`<div class="ex">💬 ${esc(v.beispiel)}</div>`:''}`:''}`
+${v?`<div class="w">${esc(v.deutsch)}</div>${q.sol?`<div class="s">${esc(v.fremdsprache)}</div>${v.beispiel?`<div class="ex">💬 ${esc(v.beispiel)}</div>`:''}`:''}`
    :`<div class="w" style="font-weight:500;font-size:15px;color:#BDBDBD">${L.qvErr==='permission-denied'?'Keine Berechtigung für QuickVocab-Daten':'Keine Vokabeln in dieser Liste'}</div>`}
 <div class="qvb"><button data-qv="rnd" aria-pressed="${q.rnd}" aria-label="Zufall">🎲</button><button data-qv="lst" aria-pressed="${!q.rnd}" aria-label="Liste">📋</button>${s.k==='neu'&&v&&q.sol?`<button data-qv="owl" aria-label="Als schwierig merken">🦉</button>`:''}<span>${nn?`${i+1} / ${nn}`:''}</span><span style="flex:1"></span>
 <button data-qv="prev" aria-label="Zurück" ${nn?'':'disabled'}>&lt;</button><button data-qv="sol" aria-label="Lösung zeigen" ${v?'':'disabled'}>L</button><button data-qv="next" aria-label="Weiter" ${nn?'':'disabled'}>&gt;</button></div></div>`;
@@ -498,7 +498,7 @@ function render(){
   $('date').textContent=`${DAYL[n.getDay()]}, ${n.getDate()}. ${n.toLocaleDateString('de-DE',{month:'long'})} · ${hm(n)}`;
   $('hello').textContent=(h<11?'Guten Morgen':h<17?'Mahlzeit':'Guten Abend')+', Hendrik';
   document.querySelectorAll('.seg button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.p===p));
-  $('focusLbl').innerHTML=`<span>Im Fokus ${{m:'heute Morgen',d:'heute Mittag',e:'heute Abend'}[p]}</span>${S.p?'<button id="autoBtn" style="background:none;color:var(--mute);font-size:13px;text-decoration:underline">wieder automatisch</button>':''}`;
+  $('focusLbl').innerHTML=`${S.p?'<button id="autoBtn" style="background:none;color:var(--mute);font-size:13px;text-decoration:underline">wieder automatisch</button>':''}`;
   $('feed').innerHTML=p==='m'?evCard(p)+azCard()+dcCard(p)+qvCard(p):p==='d'?wpCard()+qvCard(p):trashCard()+dcCard(p)+qvCard(p);
   const more=moreRows(p);
   $('more').innerHTML=more.length?`<nav class="more" aria-label="Weitere Apps">${more.map(([c,t,u])=>`<a href="${u}"><i style="background:${c}"></i><span>${esc(t)}</span><span aria-hidden="true" style="flex:none;color:var(--mute)">›</span></a>`).join('')}</nav>`:'';
