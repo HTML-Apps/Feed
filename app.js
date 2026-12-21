@@ -1,7 +1,7 @@
 /* Feed – Tages-Übersicht (PWA). Reines ES-Modul ohne Build-Schritt.
    Daten: Firebase-Projekt daily-companion-24975 (gleiches wie Daily Companion, QuickVocab, EnyaqStrom), Dokument feed/<uid>
    { train: {0..6: Text}, az: {day, start, wk}, updatedAt }. Lokal zusätzlich localStorage 'feed.v1' (sofort sichtbar, offline). */
-const APP_V = '12';
+const APP_V = '13';
 let fb = null, user = null;   // fb = { auth, db, fs: Firestore-Funktionen, au: Auth-Funktionen }
 
 async function fbInit() {
@@ -24,14 +24,27 @@ async function fbInit() {
       if (!u) return;
       liveStart(u);
       unsub = fs.onSnapshot(fs.doc(db, 'feed', u.uid), sn => {
-        const d = sn.data(); if (!d) { cloudSet({ train: S.train, az: S.az }); return; }   // erstes Anmelden: lokalen Stand hochladen
+        const d = sn.data(); if (!d) { cloudSet({ train: S.train, az: S.az, qv: qvSyncObj() }); return; }   // erstes Anmelden: lokalen Stand hochladen
         if (d.train) S.train = { ...S.train, ...d.train };
         if (d.az && (!S.az.day || d.az.day >= S.az.day)) S.az = { ...S.az, ...d.az };
+        if (d.qv && (d.qv.t || 0) > (S.qv.t || 0) && !qvSyncT) {   // QuickVocab: Sprache, Liste je Sprache, Position je Liste, Zufall/Liste
+          const o = S.qv.cur[qvSrc().k];
+          S.qv = { ...S.qv, lang: d.qv.lang || S.qv.lang, list: { ...S.qv.list, ...(d.qv.list || {}) }, cur: { ...S.qv.cur, ...(d.qv.cur || {}) }, rnd: !!d.qv.rnd, t: d.qv.t };
+          if (S.qv.cur[qvSrc().k] !== o) S.qv.sol = false;
+        } else if (!d.qv && user) qvSync();
         save(); if (!document.querySelector('#azStart:focus, #trainFields input:focus')) render();
         avSync(sn.metadata.hasPendingWrites);
       }, err => setStatus('Cloud: ' + (err.code === 'permission-denied' ? 'keine Berechtigung (Firestore-Regel für feed/ fehlt)' : err.message)));
     });
   } catch (e) { setStatus('Offline – Anmeldung gerade nicht möglich'); }
+}
+/* QuickVocab-Einstellungen geräteübergreifend: gesammelt 1,5 s nach der letzten Änderung, Stempel t = jüngster Stand gewinnt */
+const qvSyncObj = () => ({ lang: S.qv.lang, list: S.qv.list, cur: S.qv.cur, rnd: !!S.qv.rnd, t: S.qv.t || Date.now() });
+let qvSyncT = 0;
+function qvSync(now) {
+  S.qv.t = Date.now(); save(); clearTimeout(qvSyncT);
+  const go = () => { qvSyncT = 0; cloudSet({ qv: qvSyncObj() }); };
+  if (now) go(); else qvSyncT = setTimeout(go, 1500);
 }
 function cloudSet(o) {
   save();
@@ -265,7 +278,7 @@ function qvPickRender() {
     const t = e.target.closest('[data-qvplang],[data-qvpick],[data-qvpclose]'); if (!t) return;
     const d = document.getElementById('qvPick');
     if (t.dataset.qvplang) { qvPickLang = t.dataset.qvplang; qvPickRender(); return; }
-    if (t.dataset.qvpick) { S.qv.lang = qvPickLang; S.qv.list[qvPickLang] = t.dataset.qvpick; S.qv.sol = false; save(); render(); }
+    if (t.dataset.qvpick) { S.qv.lang = qvPickLang; S.qv.list[qvPickLang] = t.dataset.qvpick; S.qv.sol = false; qvSync(); save(); render(); }
     d && d.close();
   });
 }
@@ -567,13 +580,19 @@ function moreRows(p){
   if(p==='d'&&L.dc){const k=dcOpen(0).length; r.push(['#7DD3FC',`Daily · ${k?k+' Erinnerung'+(k>1?'en':'')+' heute':'heute nichts fällig'}`,DC_URL]);}
   return r;
 }
+const WIDE=matchMedia('(min-width: 1100px) and (orientation: landscape)');
+WIDE.addEventListener('change',()=>render());
 function render(){
   const p=P(),n=now(),h=n.getHours();
   $('date').textContent=`${DAYL[n.getDay()]}, ${n.getDate()}. ${n.toLocaleDateString('de-DE',{month:'long'})} · ${hm(n)}`;
   $('hello').textContent=(h<11?'Guten Morgen':h<17?'Mahlzeit':'Guten Abend')+', Hendrik';
   document.querySelectorAll('.seg button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.p===p));
-  $('feed').innerHTML=p==='m'?evCard(p)+azCard()+dcCard(p)+qvCard(p):p==='d'?wpCard()+qvCard(p):trashCard()+dcCard(p)+qvCard(p);
-  const more=moreRows(p);
+  const sec=(x,qv)=>x==='m'?evCard(x)+azCard()+dcCard(x)+(qv?qvCard(x):''):x==='d'?wpCard()+(qv?qvCard(x):''):trashCard()+dcCard(x)+(qv?qvCard(x):'');
+  document.body.classList.toggle('wide',WIDE.matches);
+  if(WIDE.matches){   // PC quer: Morgen · Mittag · Abend nebeneinander, QuickVocab nur im aktuellen Abschnitt, aktueller Abschnitt hervorgehoben
+    $('feed').innerHTML=`<div class="cols">${['m','d','e'].map(x=>`<div class="col${x===p?' cur':''}" data-col="${x}"><div class="colh">${{m:'Morgen',d:'Mittag',e:'Abend'}[x]}${x===autoP()?' <small>jetzt</small>':''}</div>${sec(x,x===p)}</div>`).join('')}</div>`;
+  } else $('feed').innerHTML=sec(p,true);
+  const more=WIDE.matches?[]:moreRows(p);
   $('more').innerHTML=more.length?`<nav class="more" aria-label="Weitere Apps">${more.map(([c,t,u])=>`<a href="${u}"><i style="background:${c}"></i><span>${esc(t)}</span><span aria-hidden="true" style="flex:none;color:var(--mute)">›</span></a>`).join('')}</nav>`:'';
 }
 function azEnd(){const st=azStart();if(!st)return 'noch offen';const [h,m]=st.split(':').map(Number),b=now();b.setHours(h,m,0,0);return hm(new Date(+b+({35:7,37:7.4,40:8}[S.az.wk])*36e5+45*6e4))}
@@ -596,6 +615,7 @@ document.addEventListener('click',e=>{
     if(a==='rnd'){q.rnd=true;if(n>1)go((i+1+Math.floor(Math.random()*(n-1)))%n)}   // Würfel: Zufallsmodus + sofort ein zufälliges Wort
     if(a==='lst'){if(!q.rnd&&n)go(0);q.rnd=false}   // Liste: in den Listenmodus; ist er schon aktiv, zurück zum Anfang (neueste)
     if(a==='owl'){qvOwl(list[i]);return}
+    if(a!=='sol')qvSync();
     if(a==='src'){q.lang=q.lang==='Spanisch'?'Englisch':'Spanisch';q.sol=false}}   // kurz tippen: Sprache wie die Pille in QuickVocab
   else if(t.id==='setBtn'){openSet();return}
   else return;
@@ -626,7 +646,7 @@ if (qp && ['m', 'd', 'e'].includes(qp)) { S.p = qp === autoP() ? null : qp; hist
 document.getElementById('ver').textContent = 'Feed v' + APP_V;
 acctRender(); setStatus();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('/sw.js').catch(() => {});
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { qvStatSub(); render(); vehLoad(); calLoad(); } else qvFlush(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { qvStatSub(); render(); vehLoad(); calLoad(); } else { qvFlush(); if (qvSyncT) qvSync(true); } });
 window.addEventListener('pagehide', qvFlush);
 /* Wischen zwischen Morgen · Mittag · Abend (nicht auf Eingabefeldern, waagerecht deutlich > senkrecht) */
 { let sx = 0, sy = 0, ok = false;

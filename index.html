@@ -124,6 +124,18 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 #feed.sl-l{animation:slL .22s ease-out}#feed.sl-r{animation:slR .22s ease-out}
 @keyframes slL{from{transform:translateX(28px);opacity:.3}}@keyframes slR{from{transform:translateX(-28px);opacity:.3}}
 dialog{zoom:.88}
+/* PC quer (ab 1100 px): drei Spalten Morgen · Mittag · Abend */
+body.wide .app{max-width:none;padding:24px 28px 40px}
+body.wide .top,body.wide .seg{max-width:1500px;width:100%;margin-left:auto;margin-right:auto;box-sizing:border-box}
+body.wide .seg{max-width:520px;margin-left:max(0px,calc((100% - 1500px) / 2))}
+body.wide #feed{max-width:1500px;width:100%;margin:0 auto}
+body.wide .cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;align-items:start}
+body.wide .col{display:flex;flex-direction:column;gap:14px;opacity:.82;transition:opacity .2s}
+body.wide .col.cur,body.wide .col:hover{opacity:1}
+body.wide .colh{font-size:15px;font-weight:700;color:var(--mute);padding:0 6px;display:flex;gap:8px;align-items:baseline}
+body.wide .col.cur .colh{color:var(--ink)}
+body.wide .colh small{font-size:11px;font-weight:700;color:#06210F;background:#86EFAC;border-radius:8px;padding:1px 7px}
+body.wide #more,body.wide .lbl{display:none}
 /* Dialoge so breit wie die Kacheln: sichtbar min(440 px, Bildschirm − 2 × 8 px), wegen zoom durch .88 geteilt */
 :root{--dlgw:calc(min(440px, 100vw - 16px) / .88)}
 dialog{max-width:none;margin-left:auto;margin-right:auto}
@@ -141,6 +153,6 @@ dialog{max-width:none;margin-left:auto;margin-right:auto}
 </form>
 </dialog>
 
-<script type="module" src="/app.js?v=12"></script>
+<script type="module" src="/app.js?v=13"></script>
 </body>
 </html>
